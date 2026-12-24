@@ -59,33 +59,8 @@
   // sol, terminador, nuvens e sombras do relevo. As alturas ficam numa textura N x 6N (uma linha
   // por fileira de células da esfera-cubo): serve de máscara de terra, sombra e oclusão.
   const PLANET_GLSL = /* glsl */ `
-    uniform float uR;
-    uniform float uN;
     uniform float uNear;          // 1 perto da superfície (liga as sombras finas)
-    uniform mat3 uInvRot;         // mundo -> local do planeta
-    uniform sampler2D uHeight;    // altura acima do mar; -99 = água
     float topGate(vec3 p) { return smoothstep(uR * 0.72, uR * 0.9, p.y); }
-    float hDir(vec3 d) {
-      vec3 a = abs(d);
-      vec3 fn; vec3 fu; vec3 fv;
-      float face;
-      if (a.x >= a.y && a.x >= a.z) {
-        fv = vec3(0.0, 1.0, 0.0);
-        if (d.x > 0.0) { face = 0.0; fn = vec3(1.0, 0.0, 0.0); fu = vec3(0.0, 0.0, -1.0); }
-        else { face = 1.0; fn = vec3(-1.0, 0.0, 0.0); fu = vec3(0.0, 0.0, 1.0); }
-      } else if (a.y >= a.z) {
-        fu = vec3(1.0, 0.0, 0.0);
-        if (d.y > 0.0) { face = 2.0; fn = vec3(0.0, 1.0, 0.0); fv = vec3(0.0, 0.0, -1.0); }
-        else { face = 3.0; fn = vec3(0.0, -1.0, 0.0); fv = vec3(0.0, 0.0, 1.0); }
-      } else {
-        fv = vec3(0.0, 1.0, 0.0);
-        if (d.z > 0.0) { face = 4.0; fn = vec3(0.0, 0.0, 1.0); fu = vec3(1.0, 0.0, 0.0); }
-        else { face = 5.0; fn = vec3(0.0, 0.0, -1.0); fu = vec3(-1.0, 0.0, 0.0); }
-      }
-      vec2 g = atan(vec2(dot(d, fu), dot(d, fv)) / dot(d, fn)) * (4.0 / 3.14159265);
-      vec2 ci = clamp(floor((g * 0.5 + 0.5) * uN), 0.0, uN - 1.0);
-      return texture2D(uHeight, vec2((ci.x + 0.5) / uN, (face * uN + ci.y + 0.5) / (6.0 * uN))).r;
-    }
     float reliefShadow(vec3 p, vec3 n) {
       if (uNear < 0.02) return 1.0;
       vec3 q = p + n * 0.06;
@@ -103,8 +78,8 @@
     // cobertura de nuvens numa direção local (0–1)
     float cloudCover(vec3 d) {
       vec3 q = d * 1.15 + vec3(0.0, uTime * 0.0012, 0.0);
-      float w = texture(uNoise3, d * 0.55 + 0.4).g - 0.5;
-      float n = texture(uNoise3, q + w * 0.55).g * 0.62 + texture(uNoise3, q * 3.3 + w).g * 0.28 + texture(uNoise3, q * 8.7).b * 0.12;
+      float w = N3(d * 0.55 + 0.4).g - 0.5;
+      float n = N3(q + w * 0.55).g * 0.62 + N3(q * 3.3 + w).g * 0.28 + N3(q * 8.7).b * 0.12;
       float bands = 0.035 * cos(d.y * 11.0);
       float c = smoothstep(0.545, 0.74, n + bands);
       return c * (0.55 + 0.45 * c);
@@ -121,7 +96,7 @@
     }
   `;
 
-  const LAND_FRAG = () => B.SCENE_GLSL + PLANET_GLSL + /* glsl */ `
+  const LAND_FRAG = () => B.SCENE_GLSL + B.RT_PLANET_GLSL + B.RT_COMMON_GLSL + B.GI_READ_GLSL + PLANET_GLSL + /* glsl */ `
     uniform float uHover;
     uniform float uSel;
     uniform vec3 uHoverCol;
@@ -147,8 +122,8 @@
       float near = 1.0 - smoothstep(0.08, 0.45, px);
       vec4 dist = vec4(cu.x, 1.0 - cu.x, cu.y, 1.0 - cu.y);
       vec3 loc = uInvRot * vWorld;
-      float g1 = texture(uNoise3, loc * 0.42).a;
-      float g2 = texture(uNoise3, loc * 0.09).g;
+      float g1 = N3(loc * 0.42).a;
+      float g2 = N3(loc * 0.09).g;
       vec3 base = vCol.rgb * (0.62 + 0.42 * g1 + 0.36 * g2);
       float ao = 1.0;
       vec3 nn = n;
@@ -157,6 +132,7 @@
         vec3 tx = normalize(dFdx(vWorld) * dFdy(cu.y) - dFdy(vWorld) * dFdx(cu.y) + 1e-6);
         ao *= 1.0 - 0.2 * max(max(e.x, e.y), max(e.z, e.w));
         nn = normalize(n + tx * (e.y - e.x) * 0.4);
+      #if RT == 0
         if (uNear > 0.02) {
           float r0 = length(vWorld) - uR;
           float o = 0.0;
@@ -169,30 +145,37 @@
           }
           ao *= mix(1.0, 1.0 / (1.0 + o * 0.42), uNear);
         }
+      #endif
       } else {
         float r0 = length(vWorld) - uR;
         ao = 0.5 + 0.5 * smoothstep(-2.0, 1.0, r0);
-        float st = texture(uNoise3, vec3(loc.xz * 0.12, r0 * 1.3)).g;
+        float st = N3(vec3(loc.xz * 0.12, r0 * 1.3)).g;
         base = mix(base, mix(vec3(0.16, 0.085, 0.045), vec3(0.11, 0.095, 0.085), smoothstep(0.4, 0.65, st)) * (0.7 + 0.6 * st), 0.35 + 0.6 * clamp((1.0 - r0) * 0.8, 0.0, 1.0));
       }
-      float ash = texture(uNoise3, loc * 0.7).r;
+      float ash = N3(loc * 0.7).r;
       base = mix(base, mix(vec3(0.010, 0.009, 0.008), vec3(0.06, 0.054, 0.05), smoothstep(0.55, 0.85, ash)), clamp(vScorch * 1.5 - (1.0 - ash) * 0.3, 0.0, 0.95));
 
-      vec3 diff;
-      vec3 spec;
-      sceneLights(vWorld, nn, V, 40.0, diff, spec);
       float gate = topGate(vWorld);
       float cl = cloudCover(normalize(uInvRot * (up + uKeyDir * 0.03)));
       float ndl = max(dot(nn, uKeyDir), 0.0);
-      float sh = (1.0 - cl * 0.6 * (1.0 - uNear * 0.6)) * smokeShadow(vWorld);
+      float sh = 1.0 - cl * 0.6 * (1.0 - uNear * 0.6);
+    #if RT > 0
+      vec4 gi = giAt(n, distance(vWorld, cameraPosition));
+      sh *= gi.a;
+      if (ndl > 0.0 && uNear > 0.02) sh *= mix(1.0, shadowRay(vWorld + n * 0.03, sunJit(vec2(ignT(gl_FragCoord.xy), ignT(gl_FragCoord.yx + 31.7)), 0.02), 30.0, SHADOW_STEPS), uNear);
+      vec3 col = base * (gi.rgb * mix(1.0, ao, 0.6) + uKeyCol * ndl * sh * day * uDim);
+    #else
+      vec3 diff;
+      vec3 spec;
+      sceneLights(vWorld, nn, V, 40.0, diff, spec);
       if (ndl > 0.0) sh *= reliefShadow(vWorld, n);
-      vec3 L = (uAmbient * ao * (0.10 + 0.9 * day) + uKeyCol * ndl * sh * day) * uDim + diff * 0.2;
-      vec3 col = base * L + spec * 0.012;
+      vec3 col = base * ((uAmbient * ao * (0.10 + 0.9 * day) + uKeyCol * ndl * sh * day) * uDim + diff * 0.2) + spec * 0.012;
+    #endif
       if (top > 0.5) {
         float wl = mix(0.13, 0.3, smoothstep(0.05, 0.5, px));
         vec4 on = (1.0 - smoothstep(wl * 0.45, wl, dist)) * step(0.5, vEdge) * (1.0 - step(1.5, vEdge));
         float bState = max(max(on.x, on.y), max(on.z, on.w));
-        col = mix(col, vec3(0.9, 0.88, 0.8) * (0.05 + 0.30 * day) , bState * 0.38 * (1.0 - vScorch));
+        col = mix(col, vec3(0.9, 0.88, 0.8) * (0.05 + 0.30 * day) , bState * 0.38 * (1.0 - vScorch) * uLines);
         float city = cityDots(loc, vCol.a, px * 1.4) * max(uNight, 1.0 - smoothstep(-0.05, 0.22, dot(up, uKeyDir)));
         col += vec3(1.0, 0.56, 0.2) * city * (1.0 - vScorch) * (1.0 - cl * 0.7) * uDim * 1.6;
       }
@@ -207,6 +190,7 @@
   `;
 
   const OCEAN_VERT = /* glsl */ `
+    invariant gl_Position;
     varying vec3 vWorld;
     varying vec3 vLocal;
     varying vec3 vNormal;
@@ -219,57 +203,107 @@
     }
   `;
 
-  // mar: profundidade perto da costa, ondas, reflexo do sol; some onde há terra
-  const OCEAN_FRAG = () => B.SCENE_GLSL + PLANET_GLSL + /* glsl */ `
+  const OCEAN_PRE = () => B.RT_PLANET_GLSL + /* glsl */ `
+    varying vec3 vLocal;
+    void main() { if (hDir(normalize(vLocal)) > -50.0) discard; gl_FragColor = vec4(1.0); }
+  `;
+  // mar: as mesmas ondas da FFT perto da câmera, reflexo traçado e profundidade junto à costa
+  const OCEAN_FRAG = () => B.SCENE_GLSL + B.RT_PLANET_GLSL + B.RT_COMMON_GLSL + B.GI_READ_GLSL + PLANET_GLSL + B.OCEAN_F + /* glsl */ `
+    uniform sampler2D uRefl;
     varying vec3 vWorld;
     varying vec3 vLocal;
     varying vec3 vNormal;
 
     void main() {
       vec3 up = normalize(vNormal);
-      vec3 V = normalize(cameraPosition - vWorld);
+      float fd = distance(cameraPosition, vWorld);
+      vec3 V = (cameraPosition - vWorld) / fd;
       vec3 d = normalize(vLocal);
       if (hDir(d) > -50.0) discard;
       float day = smoothstep(-0.12, 0.35, dot(up, uKeyDir));
+      float gate = topGate(vWorld);
       // raso: quanto há de terra em volta
       vec3 a1 = normalize(cross(d, vec3(0.31, 0.2, 0.93)));
       vec3 a2 = cross(d, a1);
       float shelf = 0.0;
+      float js = ignT(gl_FragCoord.xy) * 1.0472;
       for (int i = 0; i < 6; i++) {
-        float an = float(i) * 1.0472 + d.x * 9.0;
+        float an = float(i) * 1.0472 + js;
         vec3 dd = a1 * cos(an) + a2 * sin(an);
-        shelf += step(-50.0, hDir(d + dd * 0.014)) + step(-50.0, hDir(d + dd * 0.034)) * 0.6;
+        shelf += step(-50.0, hDir(d + dd * 0.012)) + step(-50.0, hDir(d + dd * 0.026)) * 0.7 + step(-50.0, hDir(d + dd * 0.045)) * 0.45;
       }
-      shelf = clamp(shelf / 5.0, 0.0, 1.0);
+      shelf = clamp(shelf / 7.5, 0.0, 1.0);
+      vec4 sl = seaSlope(vWorld.xz) * gate;
+      vec2 g = sl.xy;
+      for (int i = 0; i < NL; i++) {
+        vec4 w = uWave[i];
+        if (w.w > 0.0) {
+          vec2 q = vWorld.xz - w.xy;
+          float r = max(length(q), 1e-3);
+          float x = (r - w.z) / max(uWaveWidth[i], 1e-3);
+          g += q / r * (-2.0 * x) * exp(-x * x) / max(uWaveWidth[i], 0.2) * min(w.w, 2.5) * 0.10 * gate;
+        }
+      }
       vec3 q = vLocal * 0.11;
-      float e = 0.03;
       vec3 tm = vec3(uTime * 0.006);
-      float w0 = texture(uNoise3, q + tm).g;
-      float wx = texture(uNoise3, q + tm + a1 * e).g - w0;
-      float wy = texture(uNoise3, q + tm + a2 * e).g - w0;
-      vec3 q2 = vLocal * 0.42 - tm * 2.0;
-      float u0 = texture(uNoise3, q2).g;
-      float ux = texture(uNoise3, q2 + a1 * e).g - u0;
-      float uy = texture(uNoise3, q2 + a2 * e).g - u0;
-      vec3 b = (a1 * (wx * 0.8 + ux) + a2 * (wy * 0.8 + uy)) * (0.5 + 1.6 * uNear);
-      vec3 n = normalize(up - b * uInvRot);
+      float w0 = N3(q + tm).g;
+      vec3 b = (a1 * (N3(q + tm + a1 * 0.03).g - w0) + a2 * (N3(q + tm + a2 * 0.03).g - w0)) * 0.5 * (1.0 - gate);
+      vec3 n = normalize(up - vec3(g.x, 0.0, g.y) - b * uInvRot);
+      if (dot(n, V) < 0.02) n = normalize(n + V * (0.04 - dot(n, V)));
 
-      vec3 diff;
-      vec3 spec;
-      sceneLights(vWorld, n, V, 260.0, diff, spec);
       float cl = cloudCover(normalize(uInvRot * (up + uKeyDir * 0.03)));
-      float sh = (1.0 - cl * 0.6) * smokeShadow(vWorld);
-      vec3 body = mix(vec3(0.004, 0.02, 0.052), vec3(0.018, 0.11, 0.13), shelf * 0.8);
-      body *= 0.8 + 0.5 * texture(uNoise3, vLocal * 0.02).g;
-      vec3 col = body * (uAmbient * 1.3 * (0.08 + 0.92 * day) + uKeyCol * max(dot(up, uKeyDir), 0.0) * sh) * uDim + body * diff * 0.8 + spec * 0.05;
-      float ndv = max(dot(n, V), 0.0);
-      float fr = 0.02 + 0.98 * pow(1.0 - ndv, 5.0);
-      col = mix(col, vec3(0.10, 0.24, 0.5) * day * (0.4 + 0.6 * uDim), min(fr, 0.55) * 0.7);
+      float sh = 1.0 - cl * 0.6 * (1.0 - uNear * 0.6);
+      vec3 skyW = uAmbient * (0.08 + 0.92 * day) * uDim;
+      vec3 sunW = uKeyCol * max(dot(up, uKeyDir), 0.0) * uDim;
+    #if RT > 0
+      vec4 gi = giAt(up, fd);
+      sh *= gi.a;
+      if (uNear > 0.02 && day > 0.0) sh *= mix(1.0, shadowRay(vWorld + up * 0.03, uKeyDir, 24.0, SHADOW_STEPS), uNear);
+      vec3 fire = max(gi.rgb - uAmbient * (0.10 + 0.9 * day) * uDim, 0.0);
+    #else
+      vec3 diff; vec3 s0;
+      sceneLights(vWorld, n, V, 60.0, diff, s0);
+      vec3 fire = diff * 0.2;
+    #endif
+      float depth = mix(5.0, 0.12, pow(shelf, 0.7));
+      vec3 ext = vec3(1.25, 0.30, 0.20) * 1.5;
+      vec3 sand = mix(vec3(0.32, 0.26, 0.17), vec3(0.09, 0.115, 0.07), smoothstep(0.42, 0.62, N3(vLocal * 0.16).g));
+      vec3 scat = mix(vec3(0.0035, 0.019, 0.042), vec3(0.010, 0.060, 0.066), clamp(shelf * 0.8 + uSea * 0.08, 0.0, 1.0)) * (0.8 + 0.5 * N3(vLocal * 0.02).g);
+      vec3 inL = sunW * (0.30 + 0.70 * sh) * 1.15 + skyW * 1.2 + fire * 1.2;
+      vec3 col = sand * (sunW * sh + skyW + fire) * exp(-ext * depth * 2.0) + scat * inL * (1.0 - exp(-ext.gbb * depth * 1.3));
+
+      vec3 R = reflect(-V, n);
+      float ru = dot(R, up);
+      if (ru < 0.02) R = normalize(R + up * (0.02 - ru));
+      vec3 rc = vec3(0.10, 0.24, 0.5) * day * (0.4 + 0.6 * uDim) * (0.25 + 0.75 * pow(1.0 - max(dot(R, up), 0.0), 3.0));
+    #if RT > 0
+      float t; vec3 hn; ivec2 hc;
+      if (uNear > 0.05 && trace(vWorld + up * 0.03, R, 40.0, REFL_STEPS, t, hn, hc)) rc = mix(rc, shadeHit(vWorld + R * t, hn, hc, 0), uNear);
+      vec2 suv = gl_FragCoord.xy * uGIK / vec2(textureSize(uGI, 0));
+      vec4 vr = texture2D(uRefl, clamp(suv + (n - up).xz * vec2(0.10, 0.16), 0.002, 0.998));
+      rc = rc * (1.0 - vr.a) + vr.rgb;
+    #endif
+      float rough = sqrt(clamp(sl.w * 0.55 + 0.0006, 0.0, 0.25));
+      float F = 0.02 + 0.98 * pow(1.0 - max(dot(n, V), 0.0), 5.0) / (1.0 + rough * 6.0);
+      col = mix(col, rc, clamp(F, 0.0, 0.9));
+      float al = clamp(sqrt(mix(0.016, 0.0009, gate) + sl.w * 0.85), 0.03, 0.5);
       vec3 H = normalize(uKeyDir + V);
-      float ndh = max(dot(n, H), 0.0);
-      col += uKeyCol * (pow(ndh, 260.0) * 0.9 + pow(ndh, 34.0) * 0.05) * sh * day * uDim;
-      float gate = topGate(vWorld);
-      col += groundFx(vWorld.xz) * (0.12 + 0.5 * fr + 0.25 * shelf) * gate;
+      col += uKeyCol * 3.14159 * min(ggx(n, H, V, uKeyDir, al), 40.0) * (0.02 + 0.98 * pow(1.0 - max(dot(V, H), 0.0), 5.0)) * sh * day * uDim;
+      for (int i = 0; i < NL; i++) {
+        float m = max(uLightCol[i].x, max(uLightCol[i].y, uLightCol[i].z));
+        if (m < 0.05) continue;
+        vec3 L = uLightPos[i] - vWorld;
+        float l = length(L);
+        L /= l;
+        float qq = l / max(uLightRange[i], 1e-3);
+        vec3 h2 = normalize(L + V);
+        col += uLightCol[i] / (1.0 + qq * qq) * min(ggx(n, h2, V, L, clamp(al + uLightRange[i] * 0.05 / l, 0.03, 0.6)), 12.0) * (0.02 + 0.98 * pow(1.0 - max(dot(V, h2), 0.0), 5.0)) * 0.8;
+      }
+      float tex = N3(vWorld * 0.42).r * 0.55 + N3(vWorld * 1.35).b * 0.45;
+      float foam = smoothstep(0.30, 0.72, sl.z * 1.25 + tex - 0.62) * smoothstep(0.02, 0.25, sl.z);
+      foam = clamp(foam + smoothstep(0.55, 0.95, shelf + 0.05 * sin(uTime * 0.55 + tex * 14.0)) * smoothstep(0.45, 0.65, tex) * 0.7 * uNear, 0.0, 1.0);
+      col = mix(col, vec3(0.70, 0.76, 0.78) * (skyW + sunW * sh + fire), foam * 0.85);
+      col += groundFx(vWorld.xz) * (0.05 + 0.35 * F + 0.18 * shelf + 0.3 * foam) * gate;
       col += markerFx(vWorld.xz) * gate;
       col = haze(col, up, V, day);
       gl_FragColor = vec4(col, 1.0);
@@ -277,7 +311,7 @@
   `;
 
   // nuvens: uma casca fina que some quando a câmera desce
-  const CLOUD_FRAG = () => B.SCENE_GLSL + PLANET_GLSL + /* glsl */ `
+  const CLOUD_FRAG = () => B.SCENE_GLSL + B.RT_PLANET_GLSL + PLANET_GLSL + /* glsl */ `
     varying vec3 vWorld;
     varying vec3 vLocal;
     varying vec3 vNormal;
@@ -378,7 +412,9 @@
       this.u = sceneU;
       this.R = opts.R || 70;
       this.N = opts.n || 192;
-      this.hq = opts.hq !== false;
+      this.gfx = opts.gfx;
+      this.sea = opts.sea;
+      this.rt = 0;
       this.FLOOR = 14;   // as colunas descem até R - 14: dá para cavar abaixo do mar
       this.DEEP = -12;   // fundo máximo de uma cratera (relativo ao nível do mar)
       this.history = [];
@@ -605,9 +641,14 @@
       const hd = new Float32Array(total).fill(-99);
       this.heightTex = new THREE.DataTexture(hd, N, 6 * N, THREE.RedFormat, THREE.FloatType);
       this.heightTex.magFilter = this.heightTex.minFilter = THREE.NearestFilter;
-      this.pu = { uR: { value: R }, uN: { value: N }, uNear: { value: 0 }, uInvRot: { value: new THREE.Matrix3() }, uHeight: { value: this.heightTex } };
-      this.defs = this.hq ? { SH_STEPS: 16, SH_GROW: 1.27 } : { SH_STEPS: 7, SH_GROW: 1.7 };
-      this.landU = Object.assign({}, this.u, this.pu, {
+      const ad = new Uint8Array(total * 4);
+      cells.forEach((q, k) => { for (let c = 0; c < 3; c++) ad[q.key * 4 + c] = Math.min(255, Math.sqrt(aCol[k * 4 + c] * 0.93) * 255); });
+      this.albTex = new THREE.DataTexture(ad, N, 6 * N, THREE.RGBAFormat);
+      this.albTex.magFilter = this.albTex.minFilter = THREE.NearestFilter;
+      this.pu = { uR: { value: R }, uN: { value: N }, uNear: { value: 0 }, uInvRot: { value: new THREE.Matrix3() }, uHeight: { value: this.heightTex }, uAlbTex: { value: this.albTex } };
+      this.defs = { RT: 0, SH_STEPS: 7, SH_GROW: 1.7, SHADOW_STEPS: 16, REFL_STEPS: 16 };
+      const lo = this.gfx.light.out;
+      this.landU = Object.assign({}, this.u, this.pu, lo, {
         uHover: { value: -9 },
         uSel: { value: -9 },
         uHoverCol: { value: lin('#5fd8c6', 0.22) },
@@ -648,17 +689,22 @@
       for (let t = 0; t < n; t++) {
         const k = list ? list[t] : t;
         hd[this.keys[k]] = v.top[k];
+        this.albTex.image.data[this.keys[k] * 4 + 3] = Math.min(255, v.scorch[k] * 255);
       }
       this.heightTex.needsUpdate = true;
+      this.albTex.needsUpdate = true;
     }
 
     _buildOcean() {
-      this.oceanU = Object.assign({}, this.u, this.pu);
+      this.oceanU = Object.assign({}, this.u, this.pu, this.gfx.light.out, this.gfx.reflU, this.sea.u);
       const seg = this.N > 150 ? 192 : 128;
       this.ocean = new THREE.Mesh(
         new THREE.SphereGeometry(this.R, seg, seg / 2),
         new THREE.ShaderMaterial({ uniforms: this.oceanU, vertexShader: OCEAN_VERT, fragmentShader: OCEAN_FRAG(), defines: { ...this.defs } }),
       );
+      const pre = new THREE.Mesh(this.ocean.geometry, new THREE.ShaderMaterial({ uniforms: this.oceanU, vertexShader: OCEAN_VERT, fragmentShader: OCEAN_PRE(), colorWrite: false }));
+      pre.layers.set(2);
+      this.ocean.add(pre);
       this.group.add(this.ocean);
     }
 
@@ -785,12 +831,12 @@
       return Math.sqrt(Math.max(0, r * r - x * x - z * z));
     }
 
-    /** sombras longas (alto) ou curtas (baixo), conforme a qualidade */
-    setDetail(hq) {
-      if (hq === this.hq) return;
-      this.hq = hq;
-      const d = hq ? { SH_STEPS: 16, SH_GROW: 1.27 } : { SH_STEPS: 7, SH_GROW: 1.7 };
-      for (const m of [this.land, this.ocean, this.clouds]) { Object.assign(m.material.defines, d); m.material.needsUpdate = true; }
+    /** nível de ray tracing: 0 desligado, 1 ligado, 2 ultra */
+    setRT(q) {
+      if (q === this.rt) return;
+      this.rt = q;
+      const d = { RT: q, SHADOW_STEPS: q >= 2 ? 26 : 16, REFL_STEPS: q >= 2 ? 26 : 14 };
+      for (const m of [this.land, this.ocean]) { Object.assign(m.material.defines, d); m.material.needsUpdate = true; }
     }
 
     /** altura original do chão no topo (antes das crateras) */

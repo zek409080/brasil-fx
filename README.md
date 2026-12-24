@@ -31,8 +31,17 @@ Estúdio de **efeitos visuais fictícios** sobre um mapa 3D do Brasil. Você esc
 | Resetar mapa (apaga crateras, montanhas e fendas salvas; pede um segundo clique) | `T` | botão ao lado do 🗑 |
 | Silenciar | `M` | botão de som |
 | Trocar efeito | `1` a `9` | cartões do painel |
+| Foto em 4K | `P` | Ajustes > Câmera |
+| Gravar vídeo (de novo para parar) | `V` | Ajustes > Câmera |
+| Mostrar FPS | `F` | Ajustes > Imagem |
+| Trocar a hora (dia, tarde, noite) | `H` | botões ☀ |
+| Mapa / globo | `G` | botão **Globo** |
 
-**Ajustes:** "Reduzir efeitos visuais" diminui partículas, desliga bloom, tremores e clarões fortes (vem ligado para quem usa *reduzir movimento* no sistema). "Câmera cinematográfica" aproxima e gira devagar durante a tomada.
+**Ajustes** tem três abas:
+
+- **Imagem:** qualidade, resolução (até 4K), alvo de quadros (60, 120 ou 180), reconstrução, ray tracing (desligado, ligado, ultra), fumaça, luz das explosões, bloom, saturação, contraste, temperatura, efeitos de lente e medidor de FPS.
+- **Cena:** hora do dia, relógio que anda sozinho, clima (céu limpo, nuvens, nublado, chuva, tempestade, neve, neblina), agitação do mar, vento e direção, densidade da fumaça, quantidade de faíscas e cubos, nomes e divisas, crateras.
+- **Câmera:** enquadramento (Cinema, Órbita, Helicóptero, Travelling, Rente ao chão, Aérea, De cima, Livre), câmera lenta, tremor, abertura da lente, foto em 4K, gravação de vídeo e "Reduzir efeitos visuais" (vem ligado para quem usa *reduzir movimento* no sistema).
 
 ## Efeitos
 
@@ -42,14 +51,13 @@ Estúdio de **efeitos visuais fictícios** sobre um mapa 3D do Brasil. Você esc
 | FX-02 | Meteoro | Bólido cruzando o céu, detritos e parede de poeira |
 | FX-03 | Pulso de plasma | Carga elétrica, esfera de energia, arcos e anéis neon |
 | FX-04 | Supernova | Núcleo estelar, nebulosa colorida, anéis e feixes de pulsar |
-| FX-05 | Fogos de artifício | Rojões coloridos com final triplo |
+| FX-05 | Fogos de artifício | Quinze rojões coloridos com final em salva |
 | FX-06 | Coluna solar | Clarão longo, coluna de fogo que sobe e se abre em nuvem, anel de condensação |
 | FX-07 | Onda fantasma | Pulso verde quase silencioso, esfera translúcida e anéis, sem fogo |
 | FX-08 | Tapete de chamas | Linhas de fogo que correm pelo chão, brasas e fumaça baixa |
 | FX-09 | Chuva de faíscas | Doze estouros pequenos em sequência ao redor do ponto |
 | FX-10 | Nuvem de ignição | Névoa que se espalha pelo chão e acende toda de uma vez |
 | FX-11 | Apagão | Pulso azul com raios; o mapa apaga e as luzes voltam piscando |
-
 | FX-12 | Nuclear | Visual de filme: clarão branco, bola de fogo, cogumelo, anel de condensação e onda de choque. Sem escala real |
 | FX-13 | Bomba Ridícula | Potência ×1000 de mentira: clarão gigante, coluna de luz até o céu, chuva de cubos em brasa e cratera enorme |
 | FX-14 | Explosão de pixels | A bola de fogo inteira é feita de cubos brilhantes, com anel de pixels ciano |
@@ -59,6 +67,12 @@ Estúdio de **efeitos visuais fictícios** sobre um mapa 3D do Brasil. Você esc
 | FX-18 | Vulcão (evento) | O chão sobe numa montanha que entra em erupção: lava, bombas em cubos, cinza e raios |
 | FX-19 | Terremoto (evento) | Tremor forte, ondas sísmicas e fendas que se abrem em linhas |
 | FX-20 | Ataque alienígena (evento) | Nave-mãe com raio trator que puxa blocos; naves menores atiram lasers |
+| FX-21 | Raio orbital | Uma coluna de luz desce do espaço e corta o chão em linha, deixando uma vala em brasa |
+| FX-22 | Chuva de meteoros | Catorze bólidos riscam o céu e abrem crateras pela região |
+| FX-23 | Explosão submarina | Cúpula, coluna de água, ondas em anel e chuva de gotas (melhor no mar) |
+| FX-24 | Tornado de fogo (evento) | Um redemoinho de chamas que ilumina tudo em volta e suga os blocos |
+| FX-25 | Tempestade de raios (evento) | Nuvem carregada e uma sequência de raios que racham o chão |
+| FX-26 | Nova de gelo | Explosão azul e branca de névoa gelada, cristais e cubos de gelo |
 
 As teclas `1` a `9` escolhem os nove primeiros efeitos; os outros ficam nos cartões.
 
@@ -72,14 +86,18 @@ O Brasil é montado com cerca de 38 mil blocos no computador (16 mil no celular)
 
 **As crateras ficam salvas no navegador**: continuam lá ao recarregar a página. Explodir de novo no mesmo lugar **cava mais fundo**, inclusive abaixo do nível do mar, até um fundo máximo. Ao fim de cada tomada aparece quantos blocos de fundo a cratera tem. **Limpar** só tira o ponto; para apagar as crateras use o botão **Resetar mapa** (ao lado da lixeira, ou tecla `T`). A profundidade é **só visual**, proporcional à intensidade artística do efeito, e não representa nenhuma força real.
 
-## Imagem realista
+## Ray tracing, 4K e imagem
 
-- **Fogo e fumaça volumétricos** (`js/volume.js`): a nuvem é calculada em 3D ponto a ponto, com fogo por dentro, fuligem por fora, sombra própria do sol e sombra projetada no chão. A forma é artística, sem física real.
-- **Terreno** (`js/env.js`, `js/map.js`, `js/planet.js`): cor por bioma (Amazônia, Cerrado, Caatinga, Mata Atlântica, Pampa, desertos, gelo), cadeias de montanhas, sombras do sol, oclusão nos vãos e estratos de terra nas crateras. Biomas e relevo são aproximados.
-- **Mar** com ondas, reflexo do céu e do sol, água rasa e espuma na costa; **nuvens e atmosfera** no globo.
-- **Hora do dia:** Dia, Entardecer ou Noite (botões ao lado de Mapa/Globo, ou tecla `H`). À noite aparecem luzes de cidade (distribuição inventada).
-- **Lente:** onda de choque que entorta a imagem, ar quente, raios de luz, exposição que se adapta ao clarão, lente gravitacional no buraco negro.
-- **Qualidade** (Ajustes): Auto, Ultra, Média ou Leve. Em Auto, o site reduz sozinho se ficar lento.
+O navegador **não dá acesso ao hardware de ray tracing** da placa (RTX / Ray Accelerators). Por isso os raios são traçados **por software, dentro dos shaders**, percorrendo a grade de blocos do mapa e do globo:
+
+- **Luz traçada** (`js/rt.js`): sombra suave do sol, luz indireta com cor, luz e sombra das explosões e reflexos do terreno na água. Os raios são calculados em meia resolução, acumulados entre quadros e limpos por um filtro.
+- **4K por reconstrução** (`js/gfx.js`): a cena é desenhada numa resolução interna menor e reconstruída em 3840×2160 juntando quadros seguidos (mesma ideia do FSR 2). A resolução interna sobe e desce sozinha para segurar o alvo de quadros. Em **Nativa**, desenha tudo em 4K de verdade, e pesa mais. A **foto** é sempre nativa.
+- **Água** (`js/ocean.js`): ondas simuladas com FFT em duas escalas, espuma nas cristas e na costa, refração, água rasa, cáusticas e reflexo do sol, do fogo e da fumaça.
+- **Fogo e fumaça** (`js/volume.js`): nuvem 3D calculada ponto a ponto, com sombra própria, luz que se espalha por dentro, fuligem, poeira que rola e vento que carrega tudo.
+- **Céu** (`js/env.js`): espalhamento da luz na atmosfera conforme a hora (0 a 24 h), nuvens, estrelas e lua.
+- **Lente:** íris automática que fecha no clarão e reabre devagar, onda de choque que entorta a imagem, ar quente, raios de luz, bloom, lente gravitacional no buraco negro.
+
+As formas, cores e tempos são artísticos. Medido numa Radeon RX 6800 XT com saída em 4K e ray tracing ligado: média de 84 a 102 fps nos efeitos mais pesados. Placas mais fracas usam 1080p ou 1440p em Auto; no celular o ray tracing vem desligado.
 
 ## Eventos
 
@@ -95,7 +113,7 @@ Tudo isso funciona no mapa e no globo e fica salvo como as crateras.
 
 ## Potência e luz
 
-No editor (**Criar meu efeito**), o controle **Potência** vai de Normal a **Ridícula** (×1 a ×1000, um número de brincadeira). Ele aumenta o tamanho, a luz, o tremor, a duração e a cratera, e a partir de certo ponto acrescenta cubos em brasa, anel de choque e uma coluna de luz até o céu. Nos Ajustes, **Intensidade da luz** (50% a 250%) deixa as luzes dos efeitos, o clarão e o brilho mais fortes ou mais suaves.
+No editor (**Criar meu efeito**), o controle **Potência** vai de Normal a **Ridícula** (×1 a ×1000, um número de brincadeira). Ele aumenta o tamanho, a luz, o tremor, a duração e a cratera, e a partir de certo ponto acrescenta cubos em brasa, anel de choque e uma coluna de luz até o céu. Nos Ajustes, **Luz das explosões** (50% a 250%) deixa as luzes dos efeitos, o clarão e o brilho mais fortes ou mais suaves.
 
 ## Chegar como míssil
 
@@ -124,8 +142,13 @@ js/brasil-geo.js    malha das UFs (IBGE), simplificada e com rótulos
 js/util.js          aleatoriedade com semente, curvas, molas, formatação
 js/audio.js         motor de som procedural (Web Audio, sem arquivos de áudio)
 js/textures.js      texturas procedurais (fumaça, brilho, faísca, ruído)
-js/env.js           ruído 3D, biomas, hora do dia e céu
-js/volume.js        fogo/fumaça volumétricos e passe de cena
+js/env.js           ruído 3D, biomas, clima, hora do dia e céu físico
+js/volume.js        fogo e fumaça volumétricos
+js/rt.js            ray tracing por software: sombras, luz indireta e reflexos
+js/ocean.js         ondas por FFT e sombreamento da água
+js/gfx.js           ordem dos passes, reconstrução em 4K, resolução dinâmica, bloom, íris e lente
+js/weather.js       chuva, neve, relâmpagos e som ambiente
+js/studio.js        painel de ajustes em abas
 js/particles.js     partículas na GPU com movimento analítico no shader
 js/parts.js         clarões, domo de choque, anéis, raios, feixes, reflexos de lente
 js/map.js           mapa 3D, oceano com graticulado, luzes e ondas do "palco"
@@ -134,10 +157,11 @@ js/mundo-geo.js     países do mundo (Natural Earth 1:110m)
 js/effects.js       os efeitos FX-01 a FX-12 e o construtor do editor (com potência)
 js/effects-extra.js Bomba Ridícula, Explosão de pixels e Buraco negro
 js/effects-weather.js eventos: tornado, tsunami, vulcão, terremoto e ataque alienígena
+js/effects-plus.js  raio orbital, meteoros, submarina, tornado de fogo, raios e gelo
 js/app.js           renderização, câmera, interface, tomadas e qualidade adaptativa
 ```
 
-**Desempenho:** a resolução se ajusta sozinha quando o quadro fica lento; no celular o site usa menos partículas, bloom em meia resolução e sem MSAA. Os shaders são compilados na abertura para não travar no momento da explosão.
+**Desempenho:** a resolução interna se ajusta sozinha pelo tempo medido na placa de vídeo. Se nem isso bastar, em Auto o site baixa a resolução de saída e, por último, desliga o ray tracing. Os shaders são compilados em paralelo na abertura para não travar no momento da explosão.
 
 **Depuração:** no console, `BRASIL_FX` expõe o estado (`phase`, `take`, `quality`) e atalhos de teste (`manual()`, `seek(t)`, `step(n)`).
 

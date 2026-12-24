@@ -101,12 +101,12 @@
           vol.origin.set(pos.x, O.y - 0.1, pos.z);
           const hh = H * (0.25 + 0.75 * grow);
           vol.cap.set(hh, 3.8 * grow, 1.7 * grow + 0.1, 0.7);
-          vol.stem.set(0.52, 2.2 * grow, hh, grow);
+          vol.stem.set(0.62, 2.0 * grow, hh, grow);
           vol.skirt.set(2.5 * grow, 0.75, 1, grow);
           vol.twist.set(t * 3.4, 0.42, 0.95, t * 1.25);
           vol.move.set(0, t * 1.4, 0.8);
-          vol.shape.set(0.27, 1.15, 2.6, 0.0);
-          vol.dens = 4.2 * grow;
+          vol.shape.set(0.27, 1.25, 2.6, 0.0);
+          vol.dens = 4.6 * grow * B.tune.smoke;
           f.smoke = { x: pos.x, y: O.y + hh, z: pos.z, r: 5.5, k: 0.5 * grow };
         } else { vol.hide(); f.smoke = null; }
         // raio: escolhe um novo traçado a cada descarga
@@ -177,11 +177,11 @@
       // água subindo pela face: ruído que escorre para o alto
       vec3 q = vec3(vUv.x * 5.2, vArc * 0.15 - uTime * 0.10, uTime * 0.03);
       float e = 0.03;
-      float a0 = texture(uNoise3, q).g;
-      vec2 g = vec2(texture(uNoise3, q + vec3(e, 0.0, 0.0)).g - a0, texture(uNoise3, q + vec3(0.0, e, 0.0)).g - a0);
+      float a0 = N3(q).g;
+      vec2 g = vec2(N3(q + vec3(e, 0.0, 0.0)).g - a0, N3(q + vec3(0.0, e, 0.0)).g - a0);
       vec3 q2 = q * vec3(3.1, 2.6, 1.0);
-      float b0 = texture(uNoise3, q2).g;
-      g += 0.7 * vec2(texture(uNoise3, q2 + vec3(e, 0.0, 0.0)).g - b0, texture(uNoise3, q2 + vec3(0.0, e, 0.0)).g - b0);
+      float b0 = N3(q2).g;
+      g += 0.7 * vec2(N3(q2 + vec3(e, 0.0, 0.0)).g - b0, N3(q2 + vec3(0.0, e, 0.0)).g - b0);
       vec3 tx = normalize(cross(n, vec3(0.0, 1.0, 0.001)));
       vec3 ty = cross(tx, n);
       n = normalize(n - (tx * g.x + ty * g.y) * 3.6);
@@ -198,11 +198,11 @@
       col = mix(col, skyColor(R), min(fr, 0.8));
       col += uKeyCol * pow(max(dot(n, normalize(uKeyDir + V)), 0.0), 220.0) * 1.2;
       // espuma: crista, veios que escorrem e rebentação na base
-      float w1 = texture(uNoise3, vec3(vUv.x * 11.0, vArc * 0.16 - uTime * 0.13, uTime * 0.05)).r;
-      float w2 = texture(uNoise3, vec3(vUv.x * 30.0, vArc * 0.42 - uTime * 0.2, uTime * 0.07)).b;
+      float w1 = N3(vec3(vUv.x * 11.0, vArc * 0.16 - uTime * 0.13, uTime * 0.05)).r;
+      float w2 = N3(vec3(vUv.x * 30.0, vArc * 0.42 - uTime * 0.2, uTime * 0.07)).b;
       float cellf = w1 * 0.65 + w2 * 0.35;
       float foam = smoothstep(0.66, 0.86, cellf + smoothstep(0.45, 0.8, v) * 0.55 - 0.30);
-      float veins = smoothstep(0.60, 0.72, texture(uNoise3, vec3(vUv.x * 26.0, vArc * 0.07 - uTime * 0.05, 0.4)).r) * smoothstep(0.3, 0.6, v) * 0.16;
+      float veins = smoothstep(0.60, 0.72, N3(vec3(vUv.x * 26.0, vArc * 0.07 - uTime * 0.05, 0.4)).r) * smoothstep(0.3, 0.6, v) * 0.16;
       foam = clamp(max(foam, veins) + (1.0 - smoothstep(0.0, 0.12, v)) * 0.6 * smoothstep(0.4, 0.7, cellf), 0.0, 1.0);
       vec3 fc = vec3(0.62, 0.70, 0.72) * (uAmbient * 1.1 + uKeyCol * (0.18 + 0.7 * ndl)) * (0.6 + 0.5 * cellf);
       col = mix(col, fc, foam);
@@ -225,8 +225,10 @@
     void main() {
       vec2 rel = vW.xz - uO.xz;
       float along = dot(rel, uDir.xz);
-      if (along > uFront - 0.4) discard;
-      float behind = uFront - along;
+      float lat = dot(rel, vec2(-uDir.z, uDir.x));
+      float fr = uFront - 0.012 * lat * lat - 0.6;
+      if (along > fr) discard;
+      float behind = fr - along;
       float nz = texture2D(uNoise, vW.xz * 0.06 + vec2(uTime * 0.05, -uTime * 0.03)).r;
       float foam = smoothstep(0.62, 0.85, nz) * 0.6 + (1.0 - smoothstep(0.0, 2.5, behind)) * 0.35;
       float side = abs(dot(rel, vec2(-uDir.z, uDir.x)));
@@ -257,7 +259,8 @@
       for (let j = 0; j < NP; j++) {
         const o = i * NP + j;
         pos[o * 3] = x;
-        pos[o * 3 + 1] = prof[j][1];
+        const ed = Math.max(0, (Math.abs(x) / (W / 2) - 0.62) / 0.38);
+        pos[o * 3 + 1] = prof[j][1] * (1 - ed * ed * (3 - 2 * ed)) - 0.12 * ed;
         pos[o * 3 + 2] = prof[j][0] + lag;
         arc[o] = len[j];
         uv[o * 2] = i / NX;
@@ -384,7 +387,7 @@
         floodU.uA.value = smooth(clamp01((t - 2) / 1.5)) * (1 - smooth(clamp01((t - 7.5) / 4)));
         flood.position.y = O.y + 0.1 + 0.35 * floodU.uA.value;
         const near = 1 - clamp01(Math.abs(front(t)) / 9);
-        stage.wave(0, O.x - dir.x * 2, O.z - dir.z * 2, Math.max(0.1, front(t) + 19), 0.9 * clamp01(t / 2) * (1 - clamp01((t - 9) / 2)), 0.9, WATER);
+        stage.wave(0, O.x - dir.x * 2, O.z - dir.z * 2, Math.max(0.1, front(t) + 19), 0.35 * clamp01(t / 2) * (1 - clamp01((t - 9) / 2)), 0.9, WATER);
         stage.light(0, V(O.x, O.y + 4, O.z).addScaledVector(dir, front(t) - 1), WATER, 3 * near, 10);
         f.dim = 1 - 0.2 * near;
         f.shake = reduced ? 0 : 0.7 * near * near;
@@ -422,8 +425,8 @@
     });
     // coluna de cinza
     const plume = blastVolume(ctx, T, {
-      S: 1.35, at: V(VENT.x, VENT.y - 0.9, VENT.z), mush: true, life: 14 - ERUPT, lift: 1.1, skirt: 0, heat: 0.72, dens: 7, stemW: 1.55,
-      albedo: V(0.115, 0.105, 0.1), core: C('#ffd27a'), mid: C('#ff4a0c'),
+      S: 1.7, at: V(VENT.x, VENT.y - 0.9, VENT.z), mush: true, life: 14 - ERUPT, lift: 1.0, skirt: 0, heat: 0.66, dens: 8, stemW: 1.35,
+      albedo: V(0.085, 0.078, 0.075), core: C('#ffd27a'), mid: C('#ff4a0c'),
     });
     // fonte de lava
     T.particles({
@@ -479,7 +482,7 @@
         f.flash = 0; f.shake = 0; f.dim = 1;
         if (t < 0) { plume.v.hide(); glow.hide(); bolts.hide(); if (flare) flare.hide(); return f; }
         const er = t - ERUPT;
-        plume.update(er, LAVA, 26);
+        plume.update(er, LAVA, 13);
         if (er > 0) f.smoke = plume.smoke;
         const on = er > 0 ? smooth(clamp01(er / 0.4)) * (1 - smooth(clamp01((t - 12) / 2))) : 0;
         const I = on * (16 + 6 * noise1(t * 7)) + (er > 0 ? keys([[0, 40], [0.5, 10], [2, 0]], er) : 0);
@@ -736,7 +739,7 @@
       colors: [C('#fff2d6', 3), C('#9dffb8', 1.8), C('#ff6a1e', 1.1), C('#2a1d17', 0.9), C('#161413', 0.8)],
       stops: [0.1, 0.28, 0.55], alpha: [0.03, 0.55, 0.95, 0], occ: [0.1, 0.4, 0.95], sizeEase: 2.2, turb: [0.25, 1.4], lit: 0.5,
       spawn(i, p) {
-        const s = shots[Math.floor(i / 16)];
+        const s = shots[Math.floor(i / 16) % shots.length];
         r.hemi(d, 0.05, 1.45);
         const sp = r.range(1.5, 4.5);
         p.x = O.x + s.x; p.y = O.y + 0.2; p.z = O.z + s.z;
@@ -750,7 +753,7 @@
       colors: [C('#e8fff0', 3.5), C('#7dffb0', 2.5), C('#3ad08a', 1.4), C('#1a6a4a', 0.6), C('#0a1a14', 0.1)],
       stops: [0.15, 0.4, 0.75], alpha: [0.01, 0.7, 1, 0], ground: [O.y - 0.02, 0.06],
       spawn(i, p) {
-        const s = shots[Math.floor(i / 22)];
+        const s = shots[Math.floor(i / 22) % shots.length];
         r.hemi(d, 0.2, 1.5);
         const sp = r.range(4, 10);
         p.x = O.x + s.x; p.y = O.y + 0.2; p.z = O.z + s.z;

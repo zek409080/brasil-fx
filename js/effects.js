@@ -78,12 +78,12 @@
     const smokeK = o.smoke ?? 1;
     const v = T.add(new B.Volume({
       origin: O, rng: ctx.r, core: o.core || C('#ffe2a0'), mid: o.mid || C('#ff7a1c'),
-      albedo: o.albedo || V(0.075, 0.066, 0.06), dust: o.dust || V(0.28, 0.21, 0.145),
+      albedo: o.albedo || V(0.075, 0.066, 0.06), dust: o.dust || V(0.20, 0.155, 0.115),
     }));
     const head = V();
     const sm = { x: 0, y: 0, z: 0, r: 1, k: 0 };
     const HE = o.mush
-      ? [[0, 2.4], [0.5, 2.0], [1.5, 1.55], [3, 1.25], [5.5, 0.95], [9, 0.5], [13, 0]]
+      ? [[0, 2.4], [0.5, 2.0], [1.5, 1.5], [3, 1.14], [5.5, 0.80], [9, 0.42], [13, 0]]
       : [[0, 2.2], [0.2, 1.8], [0.6, 1.5], [1.3, 1.25], [2.4, 0.98], [4, 0.62], [7, 0]];
     return {
       v, head, smoke: sm,
@@ -115,16 +115,19 @@
         const sw = S * (o.stemW || 1);
         v.stem.set(sw * (o.mush ? 0.62 : 0.55) * (1 + 0.05 * t), sw * (o.mush ? 0.42 : 0.38) * (1 + 0.06 * t), h, st);
         const sk = (o.skirt ?? 1) * smooth(t / 0.12) * (1 - smooth((t - life * 0.38) / (life * 0.32)));
-        v.skirt.set(S * (0.5 + (o.mush ? 4.6 : 3.4) * (1 - Math.exp(-t / (o.mush ? 1.7 : 1.0)))), S * (0.3 + 0.55 * e1), 1, sk > 0.02 ? sk : 0);
+        v.skirt.set(S * (0.5 + (o.mush ? 4.6 : 3.4) * (1 - Math.exp(-t / (o.mush ? 1.7 : 1.0)))), S * (0.36 + 0.72 * e1), 1, sk > 0.02 ? sk : 0);
         const old = smooth((t - life * (o.mush ? 0.6 : 0.45)) / (life * (o.mush ? 0.42 : 0.56)));
         const amp = a * (0.80 + 0.25 * old);
         v.grow = Math.pow((S * 1.35) / a, 0.75);
         v.move.set((o.low ? 0.15 : 0.95) * (1 - Math.exp(-t / 2.6)) + 0.05 * t, S * 1.25 * Math.pow(t, 0.9) * lift, Math.pow((S * 2.2) / Math.max(v.skirt.x, 0.1), 0.8));
         v.shape.set((o.mush ? 0.42 : 0.50) / S, amp, 4.4 / a, old * 1.05 + (1 - smokeK) * smooth((t - 0.8) / 1.6) * 1.3);
-        v.dens = ((o.dens || 5.2) / S) * (1 - 0.72 * old);
+        v.dens = ((o.dens || 5.2) / S) * (1 - 0.72 * old) * B.tune.smoke;
+        // o vento inclina a coluna e carrega a nuvem
+        const wd = Math.pow(t, 1.35) * (o.mush ? 0.55 : 0.42) * S;
+        v.drift.set(B.tune.wind.x * wd, B.tune.wind.y * wd, h);
         const ht = keys(HE, o.mush ? t : t * (o.cool || 1)) * hk;
         v.heat.set(ht, ht * (o.mush ? 0.85 : 0.75), 0.5 * hk * Math.exp(-t * 3.2));
-        head.set(O.x, O.y + h, O.z);
+        head.set(O.x + v.drift.x, O.y + h, O.z + v.drift.y);
         v.fireP.set(0, Math.max(0.6 * S, h * 0.72), 0);
         v.fireC.copy(lcol).multiplyScalar(I * 0.07);
         sm.x = O.x; sm.y = O.y + h; sm.z = O.z; sm.r = ring + a; sm.k = 0.72 * smooth(t / 0.5) * (1 - old) * smokeK;
@@ -766,18 +769,18 @@
     const right = V().setFromMatrixColumn(camera.matrixWorld, 0);
     const plan = [
       [0.0, 'peony'], [0.45, 'willow'], [0.9, 'ring'], [1.4, 'chrys'], [2.0, 'crackle'],
-      [2.55, 'peony'], [3.25, 'willow'], [3.3, 'chrys'], [3.35, 'peony'],
+      [2.55, 'peony'], [3.0, 'ring'], [3.5, 'willow'], [3.9, 'chrys'], [4.3, 'crackle'], [4.9, 'willow'], [4.95, 'chrys'], [5.0, 'peony'], [5.05, 'peony'], [5.1, 'crackle'],
     ];
     const shells = plan.map(([tl, type], i) => {
       const L = V();
-      r.disk(d, 0.9);
+      r.disk(d, tl > 0 ? 3.4 : 0.6);
       L.set(O.x + d.x, O.y + 0.05, O.z + d.z);
       const rise = r.range(1.0, 1.3);
-      const Bp = V(L.x + r.range(-1, 1), L.y + r.range(4.5, 7), L.z + r.range(-1, 1));
+      const Bp = V(L.x + r.range(-1, 1), L.y + r.range(4.8, 8.2), L.z + r.range(-1, 1));
       const col = type === 'willow' ? GOLD : COLORS[(i * 3 + r.int(0, 7)) % COLORS.length];
       const off = V().subVectors(Bp, O);
       const pan = Math.max(-0.8, Math.min(0.8, off.dot(right) / 5));
-      const finale = tl > 3.2;
+      const finale = tl > 4.8;
       return { tl, type, L, Bp, rise, tb: tl + rise, col, pan, finale };
     });
     const count = (n) => Math.max(4, Math.round(n * q));
@@ -823,21 +826,21 @@
     const streakRecs = [];
     const glitterRecs = [];
     for (const s of shells) {
-      if (s.type === 'peony') for (let k = 0, n = count(140); k < n; k++) starRecs.push({ s, k, n });
+      if (s.type === 'peony') for (let k = 0, n = count(330); k < n; k++) starRecs.push({ s, k, n });
       if (s.type === 'ring') {
         const qr = new THREE.Quaternion().setFromEuler(new THREE.Euler(r.range(-0.9, 0.9), r() * 3, r.range(-0.5, 0.5)));
-        for (let k = 0, n = count(110); k < n; k++) starRecs.push({ s, k, n, ring: qr });
+        for (let k = 0, n = count(200); k < n; k++) starRecs.push({ s, k, n, ring: qr });
       }
       if (s.type === 'crackle') {
-        for (let k = 0, n = count(80); k < n; k++) starRecs.push({ s, k, n, slow: true });
-        for (let k = 0, n = count(130); k < n; k++) glitterRecs.push({ s });
+        for (let k = 0, n = count(160); k < n; k++) starRecs.push({ s, k, n, slow: true });
+        for (let k = 0, n = count(320); k < n; k++) glitterRecs.push({ s });
       }
-      if (s.type === 'chrys') for (let k = 0, n = count(150); k < n; k++) streakRecs.push({ s, willow: false });
-      if (s.type === 'willow') for (let k = 0, n = count(170); k < n; k++) streakRecs.push({ s, willow: true });
+      if (s.type === 'chrys') for (let k = 0, n = count(340); k < n; k++) streakRecs.push({ s, willow: false });
+      if (s.type === 'willow') for (let k = 0, n = count(360); k < n; k++) streakRecs.push({ s, willow: true });
     }
     T.particles({
       count: starRecs.length, exact: true, texture: tex.spark, streak: true, stretch: 0.07, order: 6,
-      colors: [WHITE(5), WHITE(4), WHITE(2.6), WHITE(1.2), WHITE(0)],
+      colors: [WHITE(9), WHITE(8), WHITE(5.5), WHITE(2.6), WHITE(0)],
       stops: [0.15, 0.45, 0.8], alpha: [0.02, 0.62, 1, 0.25], colorMix: 1,
       spawn(i, p) {
         const rec = starRecs[i];
@@ -848,17 +851,17 @@
         } else {
           r.sphere(d);
         }
-        const sp = rec.slow ? r.range(2.6, 3.2) : r.range(3.4, 4.2);
+        const sp = rec.slow ? r.range(3.8, 4.8) : r.range(5.4, 6.6);
         p.x = s.Bp.x; p.y = s.Bp.y; p.z = s.Bp.z;
         p.vx = d.x * sp; p.vy = d.y * sp; p.vz = d.z * sp;
         p.drag = 1.3; p.ay = -2.2; p.delay = s.tb + r() * 0.03; p.life = r.range(1.6, 2.3);
-        p.s0 = r.range(0.035, 0.055); p.s1 = 0.025;
+        p.s0 = r.range(0.055, 0.085); p.s1 = 0.035;
         p.r = s.col.x; p.g = s.col.y; p.b = s.col.z;
       },
     });
     T.particles({
       count: Math.max(1, streakRecs.length), exact: true, texture: tex.spark, streak: true, stretch: 0.16, order: 6,
-      colors: [WHITE(5), WHITE(3.8), WHITE(2.4), WHITE(1), WHITE(0)],
+      colors: [WHITE(9), WHITE(7.5), WHITE(5.2), WHITE(2.4), WHITE(0)],
       stops: [0.15, 0.45, 0.8], alpha: [0.02, 0.6, 1, 0.15], colorMix: 1,
       spawn(i, p) {
         const rec = streakRecs[i];
@@ -867,15 +870,15 @@
         r.sphere(d);
         p.x = s.Bp.x; p.y = s.Bp.y; p.z = s.Bp.z;
         if (rec.willow) {
-          const sp = r.range(3, 3.8);
+          const sp = r.range(5.6, 7.0);
           p.vx = d.x * sp; p.vy = d.y * sp; p.vz = d.z * sp;
           p.drag = 2.4; p.ay = -1.4; p.life = r.range(2.8, 3.8);
-          p.s0 = p.s1 = r.range(0.025, 0.04);
+          p.s0 = p.s1 = r.range(0.04, 0.06);
         } else {
-          const sp = r.range(3.6, 4.4);
+          const sp = r.range(5.8, 7.0);
           p.vx = d.x * sp; p.vy = d.y * sp; p.vz = d.z * sp;
           p.drag = 1.5; p.ay = -2.0; p.life = r.range(1.4, 2.0);
-          p.s0 = p.s1 = r.range(0.022, 0.035);
+          p.s0 = p.s1 = r.range(0.038, 0.055);
         }
         p.delay = s.tb + r() * 0.03;
         p.r = s.col.x; p.g = s.col.y; p.b = s.col.z;
@@ -890,7 +893,7 @@
         if (!rec) { p.life = 0.02; p.delay = 999; return; }
         const s = rec.s;
         r.sphere(d);
-        const rad = r.range(1.2, 3.2);
+        const rad = r.range(1.4, 4.2);
         p.x = s.Bp.x + d.x * rad; p.y = s.Bp.y + d.y * rad - 0.6; p.z = s.Bp.z + d.z * rad;
         p.vy = -0.6; p.drag = 1;
         p.delay = s.tb + 0.35 + r() * 1.3; p.life = r.range(0.25, 0.5);
@@ -906,7 +909,7 @@
         const s = shells[i];
         p.x = s.Bp.x; p.y = s.Bp.y; p.z = s.Bp.z;
         p.drag = 1; p.delay = s.tb; p.life = 0.4;
-        p.s0 = 0.5; p.s1 = 2.4;
+        p.s0 = 1.0; p.s1 = 4.2;
         p.r = s.col.x; p.g = s.col.y; p.b = s.col.z;
       },
     });
@@ -951,8 +954,8 @@
           const s = sorted[i];
           const age = t - s.tb;
           if (age < 0 || age > 1.4) continue;
-          const I = 8 * envelope(age, 0.02, 0.4) + 1.6 * envelope(age, 0.05, 1.2);
-          stage.light(li, s.Bp, s.col, I, 6);
+          const I = 26 * envelope(age, 0.02, 0.4) + 7 * envelope(age, 0.05, 1.2);
+          stage.light(li, s.Bp, s.col, I, 9);
           if (li === 0) {
             litc.copy(s.col).multiplyScalar(I * 0.12);
             smoke.light(s.Bp, litc);
@@ -998,7 +1001,7 @@
     },
     {
       id: 'fogos', code: 'FX-05', name: 'Fogos de artifício',
-      desc: 'Sequência festiva de rojões coloridos, com final triplo.',
+      desc: 'Sequência festiva de rojões coloridos, com final em salva.',
       swatch: ['#ffe27a', '#ff4d6d', '#4dd2ff'], build: buildFireworks, aimY: 4.4, frameK: 1.05,
     },
     {

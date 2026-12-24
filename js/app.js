@@ -22,7 +22,7 @@
   }
 
   const THREE = window.THREE;
-  const { OrbitControls, EffectComposer, UnrealBloomPass, ShaderPass } = window.THREE_ADDONS;
+  const { OrbitControls } = window.THREE_ADDONS;
   const U = B.util;
   const { Spring, clamp, clamp01, lerp, smooth } = U;
 
@@ -49,189 +49,36 @@
     customParams.forEach((p, i) => B.EFFECTS.push(B.makeCustomEffect(Object.assign({}, p, { code: 'MEU-' + String(i + 1).padStart(2, '0') }))));
   }
   syncCustomEffects();
+  const num = (v, d, a, b) => (typeof v === 'number' && isFinite(v) ? Math.min(b, Math.max(a, v)) : d);
   const settings = {
     volume: typeof saved.volume === 'number' ? clamp01(saved.volume) : 0.75,
     muted: !!saved.muted,
     reduced: typeof saved.reduced === 'boolean' ? saved.reduced : prefersReduced,
-    cinematic: typeof saved.cinematic === 'boolean' ? saved.cinematic : !prefersReduced,
     crater: typeof saved.crater === 'boolean' ? saved.crater : true,
     missile: !!saved.missile,
-    time: ['dia', 'tarde', 'noite'].includes(saved.time) ? saved.time : 'tarde',
-    quality: ['auto', 'ultra', 'alta', 'media', 'leve'].includes(saved.quality) ? saved.quality : 'auto',
+    // imagem
+    preset: ['auto', 'leve', 'media', 'alta', 'ultra', 'livre'].includes(saved.preset) ? saved.preset : 'auto',
+    out: ['auto', '1080', '1440', '2160'].includes(saved.out) ? saved.out : 'auto',
+    scale: ['auto', '0.5', '0.67', '1'].includes(saved.scale) ? saved.scale : 'auto',
+    fps: [60, 120, 180].includes(saved.fps) ? saved.fps : 60,
+    rt: [0, 1, 2].includes(saved.rt) ? saved.rt : isMobile ? 0 : 1,
+    vol: [0, 1, 2, 3].includes(saved.vol) ? saved.vol : isMobile ? 0 : 2,
+    sat: num(saved.sat, 1, 0, 1.6), contrast: num(saved.contrast, 0.12, 0, 0.8), temp: num(saved.temp, 0, -1, 1), bloom: num(saved.bloom, 1, 0, 2.5),
+    lensfx: saved.lensfx !== false, showFps: !!saved.showFps,
+    // cena
+    hour: typeof saved.hour === 'number' ? num(saved.hour, 16.7, 0, 24) : ({ dia: 10, tarde: 16.7, noite: 21.5 })[saved.time] ?? 16.7,
+    clock: !!saved.clock, weather: B.WEATHER[saved.weather] ? saved.weather : 'limpo',
+    sea: num(saved.sea, 0.4, 0, 1), wind: num(saved.wind, 0.35, 0, 1), windDir: num(saved.windDir, 25, 0, 360),
+    smoke: num(saved.smoke, 1, 0.3, 1.8), parts: num(saved.parts, 1, 0.3, 2), lines: saved.lines !== false,
+    // câmera
+    shot: ['cinema', 'orbita', 'heli', 'dolly', 'rasante', 'aerea', 'topo', 'livre'].includes(saved.shot) ? saved.shot : saved.cinematic === false ? 'livre' : 'cinema',
+    speed: num(saved.speed, 1, 0.1, 2), shake: num(saved.shake, 1, 0, 2), fov: num(saved.fov, 40, 20, 65),
     light: typeof saved.light === 'number' ? Math.min(2.5, Math.max(0.5, saved.light)) : 1.3,
     fx: B.EFFECTS.some((f) => f.id === saved.fx) ? saved.fx : B.EFFECTS[0].id,
   };
   const persist = () => U.store.write(settings);
 
-  const Q = {
-    dprMax: Math.min(window.devicePixelRatio || 1, isMobile ? 1.6 : 2),
-    dprMin: isMobile ? 0.7 : 0.85,
-    dpr: 1,
-    particles: 1,
-    autoNoBloom: false,
-  };
-  Q.dpr = Q.dprMax;
-
-  // ------------------------------------------------------------ passe final (tone mapping, lente, grão, clarão)
-  const FinalShader = {
-    uniforms: {
-      tDiffuse: { value: null },
-      uTime: { value: 0 },
-      uCA: { value: 0.0045 },
-      uGrain: { value: 0.02 },
-      uVignette: { value: 0.34 },
-      uExposure: { value: 1.25 },
-      uAspect: { value: 1 },
-      uFlash: { value: 0 },
-      uFlashColor: { value: new THREE.Vector3(1, 1, 1) },
-      uFlashPos: { value: new THREE.Vector2(0.5, 0.5) },
-      tB0: { value: null },                                    // bloom estreito e largo (raios, sujeira da lente, traço anamórfico)
-      tB1: { value: null },
-      uRays: { value: 0 },
-      uDirt: { value: 0.0 },
-      uStreak: { value: 0.0 },
-      uShock: { value: new THREE.Vector4(0.5, 0.5, 0, 0) },    // centro, raio e força da onda que entorta a imagem
-      uHaze: { value: new THREE.Vector4(0.5, 0.5, 0.1, 0) },   // ar quente tremendo
-      uLens: { value: new THREE.Vector4(0.5, 0.5, 0.1, 0) },   // lente gravitacional (buraco negro)
-      uSharp: { value: 0.22 },
-      uTexel: { value: new THREE.Vector2(1 / 1280, 1 / 720) },
-    },
-    vertexShader: /* glsl */ `
-      varying vec2 vUv;
-      void main() {
-        vUv = uv;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform sampler2D tDiffuse;
-      uniform float uTime;
-      uniform float uCA;
-      uniform float uGrain;
-      uniform float uVignette;
-      uniform float uExposure;
-      uniform float uAspect;
-      uniform float uFlash;
-      uniform vec3 uFlashColor;
-      uniform vec2 uFlashPos;
-      uniform sampler2D tB0;
-      uniform sampler2D tB1;
-      uniform float uRays;
-      uniform float uDirt;
-      uniform float uStreak;
-      uniform vec4 uShock;
-      uniform vec4 uHaze;
-      uniform vec4 uLens;
-      uniform float uSharp;
-      uniform vec2 uTexel;
-      varying vec2 vUv;
-
-      vec3 rrtOdt(vec3 v) {
-        vec3 a = v * (v + 0.0245786) - 0.000090537;
-        vec3 b = v * (0.983729 * v + 0.4329510) + 0.238081;
-        return a / b;
-      }
-      vec3 acesFilmic(vec3 c) {
-        const mat3 inM = mat3(vec3(0.59719, 0.07600, 0.02840), vec3(0.35458, 0.90834, 0.13383), vec3(0.04823, 0.01566, 0.83777));
-        const mat3 outM = mat3(vec3(1.60475, -0.10208, -0.00327), vec3(-0.53108, 1.10813, -0.07276), vec3(-0.07367, -0.00605, 1.07602));
-        c = inM * (c / 0.6);
-        c = rrtOdt(c);
-        return clamp(outM * c, 0.0, 1.0);
-      }
-      vec3 toSRGB(vec3 c) {
-        return mix(1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, c * 12.92, vec3(lessThanEqual(c, vec3(0.0031308))));
-      }
-      float hash(vec2 p) {
-        vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-        p3 += dot(p3, p3.yzx + 33.33);
-        return fract((p3.x + p3.y) * p3.z);
-      }
-      float vn(vec2 p) {
-        vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
-        return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
-      }
-      void main() {
-        vec2 asp = vec2(uAspect, 1.0);
-        vec2 uv = vUv;
-        float edge = 0.0;
-        if (uShock.w > 0.0) {
-          vec2 q = (vUv - uShock.xy) * asp;
-          float r = length(q);
-          float w = 0.018 + uShock.z * 0.10;
-          float x = (r - uShock.z) / w;
-          float g = exp(-x * x) * uShock.w;
-          uv -= (q / max(r, 1e-4)) * g * sin(clamp(x, -1.5, 1.5) * 1.6) * 0.045 / asp;
-          edge = g * smoothstep(-0.2, 0.7, x) * (1.0 - smoothstep(0.7, 1.8, x));
-        }
-        if (uHaze.w > 0.0) {
-          vec2 q = (vUv - uHaze.xy) * asp / max(uHaze.z, 1e-3);
-          q.y = q.y > 0.0 ? q.y * 0.5 : q.y * 1.6;
-          float m = exp(-dot(q, q) * 1.4) * uHaze.w;
-          vec2 np = vUv * asp * 26.0;
-          uv += (vec2(vn(np + vec2(0.0, -uTime * 3.4)), vn(np + vec2(17.0, -uTime * 2.9))) - 0.5) * m * 0.011;
-        }
-        float hole = 0.0;
-        if (uLens.w > 0.0) {
-          vec2 q = (vUv - uLens.xy) * asp;
-          float r = length(q);
-          float rs = uLens.z;
-          float bend = rs * rs / max(r, rs * 0.35) * (1.0 - smoothstep(rs * 4.0, rs * 8.0, r)) * step(rs * 0.92, r);
-          uv -= (q / max(r, 1e-4)) * bend * uLens.w / asp;
-        }
-        vec2 d = vUv - 0.5;
-        vec2 da = d * asp;
-        float r2 = dot(da, da);
-        vec2 off = d * (r2 * uCA + edge * 0.02);
-        vec3 col;
-        col.r = texture2D(tDiffuse, uv + off).r;
-        col.g = texture2D(tDiffuse, uv).g;
-        col.b = texture2D(tDiffuse, uv - off).b;
-        if (any(isnan(col)) || any(isinf(col))) col = vec3(0.0);
-        col = clamp(col, 0.0, 256.0);
-        // nitidez leve, limitada para não criar halos em volta do fogo
-        vec3 bl = (min(texture2D(tDiffuse, uv + vec2(uTexel.x, 0.0)).rgb, 4.0) + min(texture2D(tDiffuse, uv - vec2(uTexel.x, 0.0)).rgb, 4.0)
-                 + min(texture2D(tDiffuse, uv + vec2(0.0, uTexel.y)).rgb, 4.0) + min(texture2D(tDiffuse, uv - vec2(0.0, uTexel.y)).rgb, 4.0)) * 0.25;
-        vec3 cl = min(col, 4.0);
-        col = max(col + clamp((cl - bl) * uSharp * 2.0, -0.12 * (cl + 0.02), 0.12 * (cl + 0.02)), 0.0);
-        col *= 1.0 + edge * 0.35;
-        if (uRays > 0.0) {
-          // raios de luz: soma o bloom ao longo da reta até a fonte
-          vec2 dl = (uFlashPos - vUv) / 18.0 * 0.92;
-          vec2 p = vUv + dl * hash(gl_FragCoord.xy);
-          vec3 ry = vec3(0.0);
-          float wt = 1.0;
-          for (int i = 0; i < 18; i++) { ry += min(texture2D(tB0, p).rgb, 3.0) * wt; p += dl; wt *= 0.93; }
-          col += ry / 18.0 * uRays;
-        }
-        if (uStreak > 0.0) {
-          vec3 st = vec3(0.0);
-          for (int i = -7; i <= 7; i++) { float k = float(i); st += min(texture2D(tB1, vUv + vec2(k * 0.028 + 0.01 * (hash(gl_FragCoord.xy) - 0.5), 0.0)).rgb, 4.0) * exp(-k * k * 0.05); }
-          col += st * vec3(0.55, 0.75, 1.0) * uStreak * 0.03;
-        }
-        if (uDirt > 0.0) {
-          vec2 dp = vUv * asp;
-          float sp = smoothstep(0.62, 0.95, vn(dp * 9.0) * 0.7 + vn(dp * 31.0) * 0.3) + 0.6 * smoothstep(0.75, 0.98, vn(dp * vec2(4.0, 60.0) + 7.0));
-          col += min(texture2D(tB1, vUv).rgb, 3.0) * sp * uDirt;
-        }
-        if (uFlash > 0.0) {
-          vec2 fd = (vUv - uFlashPos) * vec2(uAspect, 1.0);
-          float g = exp(-dot(fd, fd) * 3.0);
-          col += uFlashColor * uFlash * (0.3 + 1.7 * g);
-        }
-        col = acesFilmic(col * uExposure);
-        // gradação: sombras um pouco frias, altas-luzes quentes, contraste suave
-        float lm = dot(col, vec3(0.2126, 0.7152, 0.0722));
-        col = mix(vec3(lm), col, 1.07);
-        col += (vec3(-0.006, 0.0, 0.010) * (1.0 - lm) + vec3(0.012, 0.003, -0.010) * lm) * smoothstep(0.0, 0.15, lm);
-        col = clamp(col, 0.0, 1.0);
-        col = toSRGB(col);
-        float v = smoothstep(0.45, 1.25, length(da) * 1.35);
-        col *= 1.0 - uVignette * v;
-        col += (hash(gl_FragCoord.xy + fract(uTime * 7.13) * 431.0) - 0.5) * uGrain;
-        gl_FragColor = vec4(col, 1.0);
-      }
-    `,
-  };
+  const Q = { particles: 1 };
 
   // ------------------------------------------------------------ renderizador
   const canvas = $('stage');
@@ -245,54 +92,18 @@
   renderer.setClearColor(new THREE.Color('#05090e'), 1);
   renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
   renderer.toneMapping = THREE.NoToneMapping;
-  renderer.setPixelRatio(Q.dpr);
+  renderer.setPixelRatio(1);
+  B.renderer = renderer;
+  const gpuName = (() => { const g = renderer.getContext(); const e = g.getExtension('WEBGL_debug_renderer_info'); return e ? String(g.getParameter(e.UNMASKED_RENDERER_WEBGL)) : ''; })();
+  /** placas que seguram 4K reconstruído com folga */
+  const strongGPU = !isMobile && /RTX|RX (5[67]|6[6-9]|7|9)\d|Arc|Apple M\d|GTX 1[06][78]0|Radeon VII|Quadro/i.test(gpuName);
 
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.1, 2000);
+  const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.25, 2600);
 
-  const rt = new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType });
-  const composer = new EffectComposer(renderer, rt);
-  const LEVELS = { // passos do volume, passos de sombra, escala do volume
-    ultra: [96, 6, 0.85], alta: [64, 5, 0.66], media: [38, 3, 0.45], leve: [24, 2, 0.34],
-  };
-  const LEVEL_ORDER = ['ultra', 'alta', 'media', 'leve'];
-  Q.level = settings.quality !== 'auto' ? settings.quality : isMobile ? 'leve' : 'alta';
-  const scenePass = new B.ScenePass(renderer, scene, camera, { samples: isMobile ? 0 : 4, steps: LEVELS[Q.level][0], lsteps: LEVELS[Q.level][1], scale: LEVELS[Q.level][2] });
-  composer.addPass(scenePass);
-  const bloomPass = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.6, 0.45, 1.2);
-  // Entrada do bloom: descarta NaN/Inf e limita o HDR. Um único pixel inválido, espalhado
-  // pelo desfoque, apagaria a tela inteira; valores altos demais "lavariam" o quadro.
-  bloomPass.highPassUniforms.uClampMax = { value: 14 };
-  bloomPass.materialHighPassFilter.fragmentShader = /* glsl */ `
-    uniform sampler2D tDiffuse;
-    uniform vec3 defaultColor;
-    uniform float defaultOpacity;
-    uniform float luminosityThreshold;
-    uniform float smoothWidth;
-    uniform float uClampMax;
-    varying vec2 vUv;
-    void main() {
-      vec4 texel = texture2D(tDiffuse, vUv);
-      vec3 c = texel.rgb;
-      if (any(isnan(c)) || any(isinf(c))) c = vec3(0.0);
-      c = clamp(c, 0.0, uClampMax);
-      float v = luminance(c);
-      vec4 outputColor = vec4(defaultColor.rgb, defaultOpacity);
-      float alpha = smoothstep(luminosityThreshold, luminosityThreshold + smoothWidth, v);
-      gl_FragColor = mix(outputColor, vec4(c, texel.a), alpha);
-    }
-  `;
-  bloomPass.materialHighPassFilter.needsUpdate = true;
-  if (isMobile) {
-    const setSize = bloomPass.setSize.bind(bloomPass);
-    bloomPass.setSize = (w, h) => setSize(Math.max(2, Math.round(w * 0.6)), Math.max(2, Math.round(h * 0.6)));
-  }
-  composer.addPass(bloomPass);
-  const finalPass = new ShaderPass(FinalShader);
-  composer.addPass(finalPass);
-  const FU = finalPass.uniforms;
-  FU.tB0.value = bloomPass.renderTargetsVertical[1].texture;
-  FU.tB1.value = bloomPass.renderTargetsVertical[3].texture;
+  const gfx = new B.Gfx(renderer, scene, camera, { mobile: isMobile });
+  B.gfx = gfx;
+  const FU = gfx.F;
 
   canvas.addEventListener('webglcontextlost', (e) => {
     e.preventDefault();
@@ -306,7 +117,7 @@
   controls.minDistance = 5;
   controls.maxDistance = 95;
   controls.minPolarAngle = 0.05;
-  controls.maxPolarAngle = 1.3;
+  controls.maxPolarAngle = 1.5;
   controls.screenSpacePanning = false;
   controls.rotateSpeed = 0.65;
   controls.zoomSpeed = 0.9;
@@ -322,7 +133,6 @@
     pointInfo: $('pointInfo'), btnRandom: $('btnRandom'), btnStart: $('btnStart'),
     btnPause: $('btnPause'), btnRepeat: $('btnRepeat'), btnClear: $('btnClear'),
     btnMute: $('btnMute'), volume: $('volume'), btnSettings: $('btnSettings'), settings: $('settings'),
-    optReduced: $('optReduced'), optCinematic: $('optCinematic'),
     timelineFill: $('timelineFill'), timelineLabel: $('timelineLabel'),
     timecode: $('timecode'), takeLabel: $('takeLabel'),
     countdown: $('countdown'), leaderNum: $('leaderNum'), leaderSweep: $('leaderSweep'),
@@ -341,6 +151,7 @@
   let planet = null; // planeta em blocos (vista "Globo")
   let view = 'map';
   let stage = null;
+  let weather = null;
   let sceneU = null;
   let point = null; // { x, z, state, lon, lat }
   let take = null;  // tomada em andamento
@@ -399,22 +210,26 @@
     if (jump) { viewOff.x.jump(x); viewOff.y.jump(y); } else { viewOff.x.set(x); viewOff.y.set(y); }
   }
 
+  /** resolução final da imagem, em pixels (4K = 2160 linhas) */
+  function outSize(w, h) {
+    const dpr = window.devicePixelRatio || 1;
+    let lines = Number(settings.out);
+    if (settings.out === 'auto') lines = isMobile ? Math.min(h * dpr, 1500) : autoLines || (strongGPU ? 2160 : Math.min(h * dpr, 1440));
+    const k = Math.min(lines / Math.min(w, h), 4320 / Math.max(w, h) * (settings.out === 'auto' ? 1 : 1.2));
+    return [Math.max(2, Math.round(w * k)), Math.max(2, Math.round(h * k))];
+  }
+  let autoLines = 0;
   function resize() {
     const w = window.innerWidth;
     const h = window.innerHeight;
     if (w < 2 || h < 2) return; // aba oculta ou minimizada: mantém o tamanho anterior
     camera.aspect = w / h;
-    camera.fov = camera.aspect < 0.8 ? 52 : 40;
+    camera.fov = settings.fov + (camera.aspect < 0.8 ? 12 : 0);
     camera.updateProjectionMatrix();
     updateViewOffsetTarget(true);
-    renderer.setPixelRatio(Q.dpr);
-    renderer.setSize(w, h, false);
-    composer.setPixelRatio(Q.dpr);
-    composer.setSize(w, h);
-    FU.uAspect.value = w / h;
-    FU.uTexel.value.set(1 / (w * Q.dpr), 1 / (h * Q.dpr));
+    const o = outSize(w, h);
+    gfx.setSize(o[0], o[1]);
     if (view !== 'globe') controls.maxDistance = Math.max(95, fitRadius() * 1.2);
-    if (map) map.starU.uPR.value = Q.dpr;
     placeIndicator(true);
   }
 
@@ -605,6 +420,7 @@
     markerPos.set(x, map.groundAt(x, z), z);
     sceneU.uMarker.value.x = x;
     sceneU.uMarker.value.y = z;
+    sceneU.uMarkSea.value = state < 0 ? 1 : 0;
     map.setSelected(state);
     if (phase !== 'running' && phase !== 'countdown') markerVis.set(1);
     ui.pointInfo.classList.add('is-set');
@@ -617,7 +433,7 @@
       audio.uiBlip('point');
       if (!take) {
         sph.setFromVector3(tmpV.copy(camera.position).sub(controls.target));
-        flyTo(tmpV2.set(x, map.groundAt(x, z), z), clamp(sph.radius, 16, 34), clamp(sph.phi, 0.55, 0.95), null, 0.8);
+        flyTo(tmpV2.set(x, map.groundAt(x, z), z), clamp(sph.radius, 16, 34), clamp(sph.phi, 0.86, 1.2), null, 0.8);
       }
     }
     syncUI();
@@ -643,7 +459,7 @@
       if (!take) {
         const top = planet.R + 1.5;
         sph.setFromVector3(tmpV.copy(camera.position).sub(controls.target));
-        flyTo(tmpV2.set(0, top, 0), clamp(sph.radius, 18, 40), clamp(sph.phi, 0.55, 0.95), null, 1.2);
+        flyTo(tmpV2.set(0, top, 0), clamp(sph.radius, 18, 40), clamp(sph.phi, 0.8, 1.15), null, 1.2);
       }
       if (isMobileLayout()) setSheet(true);
     }
@@ -664,11 +480,28 @@
   // ------------------------------------------------------------ hora do dia
   let baseExpo = 1;
   let expo = 1;
-  function applyTime() {
-    baseExpo = B.applyTime(sceneU, settings.time, view === 'globe').expo;
-    expo = baseExpo;
-    for (const b of document.querySelectorAll('[data-time]')) b.setAttribute('aria-pressed', String(b.dataset.time === settings.time));
+  const baseAmb = new THREE.Vector3();
+  function applyTime(soft) {
+    baseExpo = B.applyTime(sceneU, settings.hour, settings.weather, view === 'globe');
+    baseAmb.copy(sceneU.uAmbient.value);
+    if (!soft) expo = baseExpo;
+    const id = Object.keys(B.TIMES).find((k) => Math.abs(B.TIMES[k].h - settings.hour) < 0.02);
+    for (const b of document.querySelectorAll('[data-time]')) b.setAttribute('aria-pressed', String(b.dataset.time === id));
   }
+  const windV = new THREE.Vector2();
+  /** vento, mar e fumaça: valores que os efeitos leem */
+  function applyScene() {
+    const a = (settings.windDir * Math.PI) / 180;
+    windV.set(Math.cos(a), Math.sin(a)).multiplyScalar(settings.wind);
+    sceneU.uWind.value.copy(windV).multiplyScalar(2.2).add(tmpWind);
+    sceneU.uLines.value = settings.lines ? 1 : 0;
+    B.tune.wind.copy(windV);
+    B.tune.smoke = settings.smoke;
+    if (map && map.sea) map.sea.setSea(Math.max(settings.sea, settings.weather === 'tempestade' ? 0.75 : 0));
+    const W = B.WEATHER[settings.weather];
+    audio.ambience(W.rain, settings.wind * 0.8 + (W.bolts ? 0.3 : 0), 0.15 + settings.sea * 0.7);
+  }
+  const tmpWind = new THREE.Vector2(0.25, 0.1);
 
   // ------------------------------------------------------------ tomadas
   function clearLens() {
@@ -676,7 +509,6 @@
     FU.uHaze.value.w = 0;
     FU.uLens.value.w = 0;
     FU.uRays.value = 0;
-    sceneU.uSmokeK.value = 0;
   }
   const pj = new THREE.Vector3();
   const pc = new THREE.Vector3();
@@ -727,16 +559,13 @@
     if (f.flash <= 0.001 && best && best.v > 0.5) {
       toScreen(best.p, FU.uFlashPos.value);
     }
-    FU.uRays.value = pj.z < 1 ? Math.min(0.85, lum * 0.024) * soft : 0;
+    FU.uRays.value = pj.z < 1 ? Math.min(0.55, lum * 0.016) * soft : 0;
     const target = baseExpo / (1 + Math.min(1.1, lum * 0.016 + f.flash * 0.35));
     expo += (target - expo) * (1 - Math.exp(-Math.max(dt, 1 / 120) * (target < expo ? 9 : 1.6)));
-    // sombra da nuvem no chão
-    const c = f.smoke;
-    if (c && c.k > 0) {
-      sceneU.uSmokeSh.value.set(c.x, c.y, c.z, c.r);
-      sceneU.uSmokeK.value = Math.min(0.85, c.k);
-    } else sceneU.uSmokeK.value = 0;
+    lumNow = lum;
   }
+  let lumNow = 0;
+  let lumWas = 0;
   const smooth01 = (x) => { const k = clamp01(x); return k * k * (3 - 2 * k); };
 
   function endTake() {
@@ -822,11 +651,11 @@
     const bus = audio.bus();
     camera.updateMatrixWorld();
     const fx = def.build({
-      root, origin, base: terr().baseAt(origin.x, origin.z), q: Q.particles, reduced: settings.reduced, r: U.rng(seed),
+      root, origin, base: terr().baseAt(origin.x, origin.z), q: Q.particles * settings.parts, reduced: settings.reduced, r: U.rng(seed),
       tex, stage, camera, audio, bus,
     });
     const missile = settings.missile
-      ? B.buildMissile({ root, origin, H: map.H, q: Q.particles, reduced: settings.reduced, r: U.rng(seed ^ 0x51ed), tex, stage, camera, audio, bus })
+      ? B.buildMissile({ root, origin, H: map.H, q: Q.particles * settings.parts, reduced: settings.reduced, r: U.rng(seed ^ 0x51ed), tex, stage, camera, audio, bus })
       : null;
     take = {
       def, fx, missile, seed, origin: origin.clone(), root, bus, t: -COUNT, paused: false, detonated: false, count: 0, audioDet: null,
@@ -840,6 +669,7 @@
       if (missile) missile.sound(tDet);
     }
     takeNo += 1;
+    gfx.brace();
     ui.takeLabel.textContent = 'Tomada ' + String(takeNo).padStart(2, '0');
     phase = 'countdown';
     setPaused(false);
@@ -851,11 +681,14 @@
     aim.y += def.aimY ?? 1.3;
     sph.setFromVector3(tmpV.copy(camera.position).sub(controls.target));
     const r0 = takeRadius() * (def.frameK ?? 1);
-    if (view !== 'globe') controls.maxDistance = Math.max(controls.maxDistance, r0 * 1.5);
-    if (settings.cinematic) {
-      flyTo(aim, r0, 0.98, null, 0.9);
+    if (view !== 'globe') controls.maxDistance = Math.max(controls.maxDistance, r0 * 1.8);
+    take.aim = aim.clone();
+    take.r0 = r0;
+    const shot = { cinema: [1.02, 1.05, 0.03], heli: [1.15, 1.12, 0.16], dolly: [1.6, 1.24, 0.012], orbita: [1, 1.0, 0.055], rasante: [0.92, 1.40, 0.04], aerea: [1.35, 0.62, 0.03], topo: [1.5, 0.08, 0.05] }[settings.shot];
+    if (shot) {
+      flyTo(aim, r0 * shot[0], shot[1], null, 0.9);
       orbit.active = true;
-      orbit.speed = 0.055;
+      orbit.speed = shot[2];
       orbit.push = 0;
     } else {
       flyTo(aim, Math.min(Math.max(sph.radius, r0 * 0.9), r0 * 1.6), clamp(sph.phi, 0.6, 1.1), null, 0.9);
@@ -938,8 +771,8 @@
   function updateTake(dt) {
     if (!take) return;
     if (!take.paused) {
-      take.t += dt;
-      if (take.audioDet !== null && audio.running()) {
+      take.t += dt * (take.t >= 0 ? settings.speed : 1);
+      if (take.audioDet !== null && audio.running() && settings.speed === 1) {
         const drift = audio.now() - take.audioDet - take.t;
         if (Math.abs(drift) > 0.03 && Math.abs(drift) < 0.75) take.t += drift * 0.2;
       }
@@ -970,9 +803,12 @@
       ui.countdown.hidden = true;
       markerVis.set(0);
       sceneU.uMarker.value.w = 0;
-      if (orbit.active) orbit.push = 0.18;
+      if (orbit.active) orbit.push = ['cinema', 'heli', 'dolly'].includes(settings.shot) ? 0 : 0.18;
       syncUI();
     }
+
+    // câmeras que se mexem durante a cena (o usuário assume o controle ao arrastar)
+    if (orbit.active && !manual && take.aim) directShot(t);
 
     stage.reset();
     if (take.missile) take.missile.update(t);
@@ -992,7 +828,7 @@
       FU.uFlashColor.value.copy(f.flashColor);
     }
     updateLens(t, f, dt);
-    shakeAmp = settings.reduced ? 0 : f.shake;
+    shakeAmp = settings.reduced ? 0 : f.shake * settings.shake;
 
     const dur = take.fx.duration;
     ui.timelineFill.style.transform = `scaleX(${clamp01((t + COUNT) / (dur + COUNT)).toFixed(4)})`;
@@ -1002,6 +838,22 @@
       ui.timecode.textContent = tc;
     }
     if (t > dur) finishTake();
+  }
+  const aimV = new THREE.Vector3();
+  function directShot(t) {
+    const r = take.r0, k = smooth01(t / Math.min(5, take.fx.duration * 0.5));
+    if (settings.shot === 'cinema') {
+      // baixa durante a contagem, revela o horizonte e recua junto com a nuvem
+      const c = smooth01((t + COUNT) / COUNT);
+      aimV.copy(take.aim); aimV.y += 1.5 * k;
+      flyTo(aimV, r * (1.02 - 0.10 * c + 0.32 * k), 1.05 + 0.20 * c + 0.05 * k, null, 1.1);
+    } else if (settings.shot === 'heli') {
+      aimV.copy(take.aim); aimV.y += 0.8 * k;
+      flyTo(aimV, r * (1.12 + 0.10 * Math.sin(t * 0.5)), 1.12 + 0.13 * Math.sin(t * 0.37 + 1), null, 1.4);
+    } else if (settings.shot === 'dolly') {
+      aimV.copy(take.aim); aimV.y += 0.6 * k;
+      flyTo(aimV, r * (1.6 - 0.75 * smooth01((t + COUNT) / 9)), 1.24 + 0.06 * k, null, 0.9);
+    }
   }
   let lastTc = '';
   let shakeAmp = 0;
@@ -1045,16 +897,8 @@
 
   // ------------------------------------------------------------ ajustes e áudio
   function syncSettingsUI() {
-    ui.optReduced.checked = settings.reduced;
-    ui.optCinematic.checked = settings.cinematic;
-    $('optCrater').checked = settings.crater;
     $('optMissile').checked = settings.missile;
-    const lv = Math.round(settings.light * 100);
-    $('optLight').value = String(lv);
-    $('optLight').style.setProperty('--pct', ((lv - 50) / 2) + '%');
-    $('optLightOut').textContent = lv + '%';
-    bloomPass.strength = 0.5 * Math.pow(settings.light, 0.55);
-    for (const b of document.querySelectorAll('[data-quality]')) b.setAttribute('aria-pressed', String(b.dataset.quality === settings.quality));
+    if (studio) studio.sync();
     ui.volume.value = String(Math.round(settings.volume * 100));
     ui.volume.style.setProperty('--pct', Math.round(settings.volume * 100) + '%');
     ui.btnMute.setAttribute('aria-pressed', settings.muted ? 'true' : 'false');
@@ -1063,11 +907,24 @@
 
   function applyQuality() {
     const red = settings.reduced;
-    Q.particles = (isMobile ? 0.6 : 1) * (red ? 0.4 : 1);
-    bloomPass.enabled = !red && !Q.autoNoBloom;
-    FU.uGrain.value = red ? 0 : 0.02;
-    FU.uCA.value = red ? 0 : 0.0045;
-    ui.body.classList.toggle('low-glass', red || Q.lowGlass === true);
+    Q.particles = (isMobile ? 0.6 : 1.25) * (red ? 0.4 : 1);
+    gfx.bloomOn = settings.bloom > 0.01;
+    FU.uBloom.value = 0.17 * settings.bloom * Math.pow(settings.light, 0.4) * (red ? 0.5 : 1);
+    FU.uGrain.value = red ? 0 : 0.014;
+    FU.uCA.value = red || !settings.lensfx ? 0 : 0.0042;
+    FU.uGrade.value.set(settings.sat, settings.contrast, settings.temp, 0);
+    ui.body.classList.toggle('low-glass', red || (!strongGPU && !isMobile));
+    $('fpsMeter').hidden = !settings.showFps;
+  }
+  /** liga cada opção de imagem ao motor */
+  function applyGfx() {
+    const P = { leve: [0, 0], media: [1, 1], alta: [1, 2], ultra: [2, 3] }[settings.preset];
+    if (P) { settings.rt = P[0]; settings.vol = P[1]; }
+    if (settings.preset === 'auto') { settings.rt = isMobile ? 0 : 1; settings.vol = isMobile ? 0 : strongGPU ? 2 : 1; }
+    gfx.setQuality({ rt: settings.rt, vol: settings.vol, fps: settings.fps, scale: settings.scale === 'auto' ? 'auto' : Number(settings.scale) });
+    map.setRT(settings.rt);
+    if (planet) planet.setRT(settings.rt);
+    applyQuality();
   }
 
   function closeSettings() {
@@ -1079,20 +936,10 @@
     const open = ui.settings.hidden;
     ui.settings.hidden = !open;
     ui.btnSettings.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open && isMobileLayout()) setSheet(false);
   });
   document.addEventListener('pointerdown', (e) => {
     if (!ui.settings.hidden && !ui.settings.contains(e.target) && !ui.btnSettings.contains(e.target)) closeSettings();
-  });
-  ui.optReduced.addEventListener('change', () => {
-    settings.reduced = ui.optReduced.checked;
-    persist();
-    applyQuality();
-    toast(settings.reduced ? 'Efeitos reduzidos: menos partículas, sem clarões fortes ou tremores' : 'Efeitos completos ativados');
-  });
-  ui.optCinematic.addEventListener('change', () => {
-    settings.cinematic = ui.optCinematic.checked;
-    persist();
-    if (!settings.cinematic) orbit.active = false;
   });
   ui.volume.addEventListener('input', () => {
     settings.volume = Number(ui.volume.value) / 100;
@@ -1429,7 +1276,7 @@
       if (MAP_FOG.x > 0) sceneU.uFog.value.copy(MAP_FOG);
       controls.enablePan = true;
       controls.minDistance = 5;
-      controls.maxPolarAngle = 1.3;
+      controls.maxPolarAngle = 1.5;
       controls.zoomToCursor = !coarse;
       controls.maxDistance = Math.max(95, fitRadius() * 1.2);
       orbit.active = false;
@@ -1458,11 +1305,6 @@
   $('optMissile').addEventListener('change', () => {
     settings.missile = $('optMissile').checked;
     persist();
-  });
-  $('optLight').addEventListener('input', () => {
-    settings.light = Number($('optLight').value) / 100;
-    persist();
-    syncSettingsUI();
   });
   // resetar o mapa: pede um segundo clique (apaga o que ficou salvo), depois volta tudo ao original
   let resetArmed = -Infinity;
@@ -1495,27 +1337,162 @@
   btnResetMap.addEventListener('click', () => resetMap(false));
   for (const b of document.querySelectorAll('[data-time]')) {
     b.addEventListener('click', () => {
-      settings.time = b.dataset.time;
+      settings.hour = B.TIMES[b.dataset.time].h;
       persist();
       applyTime();
-      audio.uiBlip('select');
-    });
-  }
-  for (const b of document.querySelectorAll('[data-quality]')) {
-    b.addEventListener('click', () => {
-      settings.quality = b.dataset.quality;
-      persist();
-      setLevel(settings.quality !== 'auto' ? settings.quality : isMobile ? 'leve' : 'alta');
       syncSettingsUI();
       audio.uiBlip('select');
     });
   }
-  $('btnResetCraters').addEventListener('click', () => resetMap(true));
-  $('optCrater').addEventListener('change', () => {
-    settings.crater = $('optCrater').checked;
-    persist();
-    if (!settings.crater) clearCrater();
-  });
+  const pct = (v) => Math.round(v * 100) + '%';
+  const hhmm = (h) => { const m = Math.round(h * 60) % 1440; return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'); };
+  const studio = B.makeStudio($('settings'), settings, {
+    onChange(key) {
+      if (key === 'rt' || key === 'vol') { settings.preset = 'livre'; }
+      persist();
+      if (['preset', 'rt', 'vol', 'fps', 'scale'].includes(key)) applyGfx();
+      else if (key === 'out' || key === 'fov') { autoLines = 0; resize(); applyGfx(); }
+      else if (key === 'hour' || key === 'weather') { applyTime(true); applyScene(); }
+      else if (['sea', 'wind', 'windDir', 'smoke', 'lines'].includes(key)) applyScene();
+      else if (key === 'crater') { if (!settings.crater) clearCrater(); }
+      else applyQuality();
+      studio.sync();
+    },
+    onAction(id) {
+      if (id === 'photo') photo4K();
+      else if (id === 'record') toggleRecord();
+      else if (id === 'reset') resetMap(true);
+      else if (id === 'defaults') {
+        for (const k of ['preset', 'out', 'scale', 'fps', 'sat', 'contrast', 'temp', 'bloom', 'light', 'hour', 'weather', 'sea', 'wind', 'windDir', 'smoke', 'parts', 'shot', 'speed', 'shake', 'fov', 'lensfx', 'lines', 'clock']) settings[k] = DEFAULTS[k];
+        persist();
+        resize();
+        applyGfx();
+        applyTime();
+        applyScene();
+        studio.sync();
+        toast('Ajustes de volta ao padrão');
+      }
+    },
+    mobile: isMobile,
+  }, [
+    { tab: 'Imagem', items: [
+      { k: 'preset', t: 'seg', l: 'Qualidade', o: [['auto', 'Auto'], ['leve', 'Leve'], ['media', 'Média'], ['alta', 'Alta'], ['ultra', 'Ultra']] },
+      { k: 'out', t: 'seg', l: 'Resolução', o: [['auto', 'Auto'], ['1080', '1080p'], ['1440', '1440p'], ['2160', '4K']] },
+      { k: 'fps', t: 'seg', l: 'Alvo de quadros', o: [[60, '60'], [120, '120'], [180, '180']] },
+      { k: 'scale', t: 'seg', l: 'Reconstrução', h: 'Dinâmica desenha menor e reconstrói quadro a quadro para segurar o alvo', o: [['auto', 'Dinâmica'], ['0.5', '50%'], ['0.67', '67%'], ['1', 'Nativa']] },
+      { k: 'rt', t: 'seg', l: 'Ray tracing', h: 'Sombras, luz indireta, luz das explosões e reflexos traçados', o: [[0, 'Desligado'], [1, 'Ligado'], [2, 'Ultra']] },
+      { k: 'vol', t: 'seg', l: 'Fumaça', o: [[0, 'Leve'], [1, 'Média'], [2, 'Alta'], [3, 'Ultra']] },
+      { k: 'light', t: 'range', l: 'Luz das explosões', a: 0.5, b: 2.5, s: 0.05, f: pct },
+      { k: 'bloom', t: 'range', l: 'Brilho (bloom)', a: 0, b: 2.5, s: 0.05, f: pct },
+      { k: 'sat', t: 'range', l: 'Saturação', a: 0, b: 1.6, s: 0.02, f: pct },
+      { k: 'contrast', t: 'range', l: 'Contraste', a: 0, b: 0.8, s: 0.02, f: pct },
+      { k: 'temp', t: 'range', l: 'Temperatura', a: -1, b: 1, s: 0.05, f: (v) => (v > 0 ? '+' : '') + Math.round(v * 100) },
+      { k: 'lensfx', t: 'switch', l: 'Efeitos de lente', h: 'Traço anamórfico, reflexos, sujeira e franja de cor' },
+      { k: 'showFps', t: 'switch', l: 'Mostrar FPS', h: 'Quadros por segundo, tempo da placa e resolução' },
+    ] },
+    { tab: 'Cena', items: [
+      { k: 'hour', t: 'range', l: 'Hora', a: 0, b: 23.98, s: 0.05, f: hhmm },
+      { k: 'clock', t: 'switch', l: 'Passar o tempo', h: 'Um dia inteiro em 4 minutos' },
+      { k: 'weather', t: 'chips', l: 'Clima', o: Object.keys(B.WEATHER).map((k) => [k, B.WEATHER[k].nome]) },
+      { k: 'sea', t: 'range', l: 'Agitação do mar', a: 0, b: 1, s: 0.05, f: (v) => (v < 0.15 ? 'espelho' : v < 0.45 ? 'calmo' : v < 0.75 ? 'agitado' : 'revolto') },
+      { k: 'wind', t: 'range', l: 'Vento', a: 0, b: 1, s: 0.05, f: pct },
+      { k: 'windDir', t: 'range', l: 'Direção do vento', a: 0, b: 360, s: 5, f: (v) => Math.round(v) + '°' },
+      { k: 'smoke', t: 'range', l: 'Densidade da fumaça', a: 0.3, b: 1.8, s: 0.05, f: pct },
+      { k: 'parts', t: 'range', l: 'Faíscas e cubos', a: 0.3, b: 2, s: 0.05, f: pct },
+      { k: 'lines', t: 'switch', l: 'Nomes e divisas' },
+      { k: 'crater', t: 'switch', l: 'Cratera em blocos', h: 'Ficam salvas: exploda de novo no mesmo lugar para cavar mais. Profundidade só visual' },
+      { id: 'reset', t: 'action', l: 'Restaurar terreno (apagar crateras)' },
+    ] },
+    { tab: 'Câmera', items: [
+      { k: 'shot', t: 'chips', l: 'Enquadramento', o: [['cinema', 'Cinema'], ['orbita', 'Órbita'], ['heli', 'Helicóptero'], ['dolly', 'Travelling'], ['rasante', 'Rente ao chão'], ['aerea', 'Aérea'], ['topo', 'De cima'], ['livre', 'Livre']] },
+      { k: 'speed', t: 'range', l: 'Velocidade da cena', h: 'Abaixo de 1× é câmera lenta (o som segue normal)', a: 0.1, b: 2, s: 0.05, f: (v) => v.toFixed(2).replace('.', ',') + '×' },
+      { k: 'shake', t: 'range', l: 'Tremor', a: 0, b: 2, s: 0.05, f: pct },
+      { k: 'fov', t: 'range', l: 'Abertura da lente', a: 20, b: 65, s: 1, f: (v) => Math.round(v) + '°' },
+      { id: 'photo', t: 'action', l: 'Foto em 4K (tecla P)' },
+      { id: 'record', t: 'action', l: 'Gravar vídeo (tecla V)' },
+      { k: 'reduced', t: 'switch', l: 'Reduzir efeitos visuais', h: 'Menos partículas e sem clarões fortes ou tremores' },
+      { id: 'defaults', t: 'action', l: 'Voltar tudo ao padrão' },
+      { t: 'note', l: 'Espaço pausa · R repete · P foto · V vídeo · F fps · H hora · G globo · T reseta o mapa · M silencia · 1–9 efeitos' },
+    ] },
+  ]);
+  const DEFAULTS = {
+    preset: 'auto', out: 'auto', scale: 'auto', fps: 60, sat: 1, contrast: 0.12, temp: 0, bloom: 1, light: 1.3, hour: 16.7, weather: 'limpo', sea: 0.4, wind: 0.35, windDir: 25,
+    smoke: 1, parts: 1, shot: 'cinema', speed: 1, shake: 1, fov: 40, lensfx: true, lines: true, clock: false,
+  };
+
+  // ------------------------------------------------------------ foto e vídeo
+  const stamp = () => new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+  function download(blob, name) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 20000);
+  }
+  let shooting = false;
+  /** congela a cena, acumula dezenas de quadros sem reconstrução e salva um PNG */
+  async function photo4K() {
+    if (shooting) return;
+    shooting = true;
+    closeSettings();
+    toast('Fotografando em 4K…', 6000);
+    await new Promise((r) => setTimeout(r, 60));
+    const was = gfx.o.scale;
+    const w = window.innerWidth, h = window.innerHeight;
+    const k = 3840 / Math.max(w, h);
+    try {
+      gfx.o.scale = 1;
+      gfx.setSize(Math.round(w * k), Math.round(h * k));
+      for (let i = 0; i < 72; i++) {
+        gfx.blend = i < 6 ? 0 : 1 / (i - 4);
+        gfx.render({ view, dt: 0, dtRaw: 0, react: 0 });
+        if (i % 8 === 7) await new Promise((r) => setTimeout(r, 0));
+      }
+      const blob = await new Promise((r) => { gfx.render({ view, dt: 0, dtRaw: 0, react: 0 }); canvas.toBlob(r, 'image/png'); });
+      download(blob, 'brasil-fx-' + stamp() + '.png');
+      toast(`Foto salva: ${gfx.ow} × ${gfx.oh}`);
+    } catch (e) {
+      console.error(e);
+      toast('Não deu para salvar a foto neste navegador');
+    }
+    gfx.blend = 0;
+    gfx.o.scale = was;
+    shooting = false;
+    resize();
+    last = performance.now();
+  }
+  let rec = null;
+  function toggleRecord() {
+    if (rec) { rec.stop(); return; }
+    if (!canvas.captureStream || !window.MediaRecorder) { toast('Este navegador não grava vídeo da tela'); return; }
+    audio.unlock();
+    const st = canvas.captureStream(60);
+    try {
+      if (audio.ctx) {
+        const d = audio.ctx.createMediaStreamDestination();
+        audio.master.connect(d);
+        for (const t of d.stream.getAudioTracks()) st.addTrack(t);
+        st._d = d;
+      }
+    } catch (e) { /* grava sem som */ }
+    const mime = ['video/mp4;codecs=avc1.640033,mp4a.40.2', 'video/webm;codecs=vp9,opus', 'video/webm'].find((m) => MediaRecorder.isTypeSupported(m)) || '';
+    const parts = [];
+    try { rec = new MediaRecorder(st, { mimeType: mime || undefined, videoBitsPerSecond: 45e6 }); } catch (e) { toast('Não deu para iniciar a gravação'); rec = null; return; }
+    rec.ondataavailable = (e) => { if (e.data.size) parts.push(e.data); };
+    rec.onstop = () => {
+      try { if (st._d) audio.master.disconnect(st._d); } catch (e) { /* já solto */ }
+      const type = rec.mimeType || 'video/webm';
+      rec = null;
+      ui.body.classList.remove('is-recording');
+      download(new Blob(parts, { type }), 'brasil-fx-' + stamp() + (type.includes('mp4') ? '.mp4' : '.webm'));
+      toast('Vídeo salvo');
+    };
+    rec.start(500);
+    ui.body.classList.add('is-recording');
+    closeSettings();
+    toast('Gravando · aperte V para parar e salvar', 3500);
+  }
+  $('btnRecStop').addEventListener('click', () => toggleRecord());
 
   // ------------------------------------------------------------ teclado
   window.addEventListener('keydown', (e) => {
@@ -1557,12 +1534,17 @@
         break;
       case 'h': case 'H': {
         const o = ['dia', 'tarde', 'noite'];
-        settings.time = o[(o.indexOf(settings.time) + 1) % 3];
+        const i = o.findIndex((k) => Math.abs(B.TIMES[k].h - settings.hour) < 0.02);
+        settings.hour = B.TIMES[o[(i + 1) % 3]].h;
         persist();
         applyTime();
-        toast(B.TIMES[settings.time].nome, 1200);
+        syncSettingsUI();
+        toast(B.TIMES[o[(i + 1) % 3]].nome, 1200);
         break;
       }
+      case 'p': case 'P': photo4K(); break;
+      case 'v': case 'V': toggleRecord(); break;
+      case 'f': case 'F': settings.showFps = !settings.showFps; persist(); applyQuality(); syncSettingsUI(); break;
       case 't': case 'T':
         resetMap(false);
         break;
@@ -1593,42 +1575,33 @@
   });
 
   // ------------------------------------------------------------ qualidade adaptativa
-  const perf = { acc: 0, frames: 0, slow: 0, fast: 0 };
-  function setLevel(id) {
-    Q.level = id;
-    scenePass.setQuality(...LEVELS[id]);
-    const hq = !isMobile && (id === 'ultra' || id === 'alta');
-    if (map) map.setDetail(hq);
-    if (planet) planet.setDetail(hq);
-  }
+  const perf = { acc: 0, frames: 0, bad: 0, fps: 0 };
   function perfSample(dtRaw) {
     if (dtRaw > 0.25 || !entered || manual) return;
     perf.acc += dtRaw;
     perf.frames += 1;
-    if (perf.acc < 1) return;
-    const fps = perf.frames / perf.acc;
+    if (perf.acc < 0.5) return;
+    perf.fps = perf.frames / perf.acc;
     perf.acc = 0;
     perf.frames = 0;
-    if (fps < 45) { perf.slow += 1; perf.fast = 0; } else if (fps > 57) { perf.fast += 1; perf.slow = 0; } else { perf.slow = 0; perf.fast = 0; }
-    const lv = LEVEL_ORDER.indexOf(Q.level);
-    if (settings.quality === 'auto' && perf.slow >= 1 && take && lv < LEVEL_ORDER.length - 1) {
-      setLevel(LEVEL_ORDER[lv + 1]);
-      perf.slow = 0;
-    } else if (perf.slow >= 2 && Q.dpr > Q.dprMin + 0.01) {
-      Q.dpr = Math.max(Q.dprMin, Q.dpr - 0.2);
-      perf.slow = 0;
-      resize();
-    } else if (perf.slow >= 3 && !take && bloomPass.enabled) {
-      Q.autoNoBloom = true;
-      Q.lowGlass = true;
-      applyQuality();
-      perf.slow = 0;
-      toast('Qualidade ajustada para manter a animação fluida');
+    if (settings.showFps) {
+      $('fpsMeter').innerHTML = `<b>${Math.round(perf.fps)}</b> fps · ${gfx.ms ? gfx.ms.toFixed(1).replace('.', ',') + ' ms' : '—'} · ${gfx.iw}×${gfx.ih} → ${gfx.ow}×${gfx.oh}${settings.rt ? ' · RT' + (settings.rt > 1 ? ' ultra' : '') : ''}`;
     }
-    if (perf.fast >= 5 && Q.dpr < Q.dprMax - 0.01) {
-      Q.dpr = Math.min(Q.dprMax, Q.dpr + 0.1);
-      perf.fast = 0;
+    // já no menor tamanho interno e ainda lento: baixa a resolução final e, por último, o ray tracing
+    const slow = perf.fps < Math.min(settings.fps, 60) * 0.72 && gfx.scale <= 0.44;
+    perf.bad = slow ? perf.bad + 1 : 0;
+    if (perf.bad < 4) return;
+    perf.bad = 0;
+    if (settings.out === 'auto' && gfx.oh > 1100) {
+      autoLines = gfx.oh > 1500 ? 1440 : 1080;
+      gfx.si = 3;
       resize();
+    } else if (settings.preset === 'auto' && settings.rt) {
+      gfx.setQuality({ rt: 0, vol: 0 });
+      map.setRT(0);
+      if (planet) planet.setRT(0);
+      settings.rt = 0;
+      toast('Ray tracing desligado para manter a fluidez. Dá para ligar em Ajustes');
     }
   }
 
@@ -1646,6 +1619,7 @@
     last = now;
     const dt = Math.min(Math.max(dtRaw, 0), 0.05);
     perfSample(dtRaw);
+    if (shooting) return;
     Spring.tick(dt);
     clock += dt;
     sceneU.uTime.value = clock;
@@ -1661,10 +1635,22 @@
       expo += (baseExpo - expo) * (1 - Math.exp(-dt * 1.6));
     }
     FU.uExposure.value = 1.15 * expo;
-    const fxOn = bloomPass.enabled && !settings.reduced;
-    FU.uDirt.value = fxOn ? 0.07 : 0;
-    FU.uStreak.value = fxOn ? 0.5 : 0;
+    const fxOn = settings.lensfx && !settings.reduced;
+    FU.uDirt.value = fxOn ? 0.05 : 0;
+    FU.uStreak.value = fxOn ? 0.55 : 0;
+    FU.uGhost.value = fxOn ? 1 : 0;
     if (!fxOn) FU.uRays.value = 0;
+    if (settings.clock && !(take && take.paused)) {
+      settings.hour = (settings.hour + dt / 10) % 24;
+      applyTime(true);
+      if ((clock * 2 | 0) !== ((clock - dt) * 2 | 0)) studio.sync();
+    }
+    // clima
+    const W = B.WEATHER[settings.weather];
+    const fl = view === 'globe' ? 0 : weather.update(dt, camera, controls.target, W, sceneU.uWind.value, audio);
+    weather.group.visible = view !== 'globe';
+    sceneU.uAmbient.value.copy(baseAmb);
+    if (fl > 0.01) sceneU.uAmbient.value.addScaledVector(weather.col, fl * 1.1);
 
     if (shakeAmp > 0.001) {
       const a = shakeAmp * 0.011;
@@ -1697,7 +1683,13 @@
 
     map.setDim(sceneU.uDim.value);
     updateHover();
-    composer.render(dt);
+    map.sync(camera, controls.target);
+    // quanto a luz mudou: a iluminação traçada responde mais rápido durante clarões
+    const react = clamp01(Math.abs(lumNow - lumWas) * 0.35 / Math.max(dt, 0.004) * 0.016 + (take && take.t > -0.05 && take.t < 0.9 ? 0.6 : 0) + fl);
+    lumWas = lumNow;
+    if (!take) lumNow = 0;
+    const frozen = take && take.paused;
+    gfx.render({ view, dt: frozen ? 0 : dt, dtRaw, react, turning: view === 'globe' && planet && planet.settled < 1, ocean: map.sea });
   }
 
   // ------------------------------------------------------------ abertura
@@ -1710,6 +1702,7 @@
     settings.reduced = ui.introReduced.checked;
     persist();
     applyQuality();
+    applyScene();
     syncSettingsUI();
     ui.intro.classList.add('is-leaving');
     setTimeout(() => { ui.intro.hidden = true; }, 520);
@@ -1727,7 +1720,7 @@
   const nextFrame = () => new Promise((res) => setTimeout(res, 16));
   const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
 
-  function warmUp() {
+  async function warmUp() {
     // compila todos os shaders antes da primeira tomada para não travar no clímax
     const o = new THREE.Vector3(0, map.groundAt(0, 0), 0);
     const built = [];
@@ -1737,12 +1730,30 @@
       scene.add(root);
       const fx = def.build({ root, origin: o, H: map.H, q: 0.15, reduced: false, r: U.rng(1), tex, stage, camera, audio, bus: null });
       fx.update(0.3);
+      // desenha até o que ainda estaria escondido: a placa só prepara o que passa por ela
+      root.traverse((m) => { m.visible = true; m.frustumCulled = false; });
       built.push({ fx, root });
     }
     if (planet) planet.setVisible(true);
-    composer.render(0.016);
+    // a placa compila tudo ao mesmo tempo em vez de um shader por vez
+    const quad = new THREE.PlaneGeometry(2, 2);
+    const inner = new THREE.Scene(), final = new THREE.Scene();
+    if (!B.skyMat) B.updateSky(renderer, sceneU, 0);
+    for (const m of [...B.passes, gfx.mCompose]) if (m !== gfx.mFinal && !(m === gfx.mRefl && !settings.rt)) inner.add(new THREE.Mesh(quad, m));
+    final.add(new THREE.Mesh(quad, gfx.mFinal));
+    renderer.setRenderTarget(gfx.hdr);
+    const jobs = [renderer.compileAsync(inner, camera), renderer.compileAsync(scene, camera)];
+    renderer.setRenderTarget(null);
+    jobs.push(renderer.compileAsync(final, camera));
+    await Promise.race([Promise.all(jobs), sleep(20000)]);
+    quad.dispose();
+    for (const p of renderer.info.programs) { p.getUniforms(); p.getAttributes(); }
+    gfx.render({ view: 'map', dt: 0.016, dtRaw: 0, react: 0, ocean: map.sea });
+    if (planet) gfx.render({ view: 'globe', dt: 0.016, dtRaw: 0, react: 0, ocean: map.sea });
     if (planet) planet.setVisible(false);
     for (const b of built) {
+      // guarda os materiais: descartar jogaria fora o shader pronto e a primeira tomada recompilaria tudo
+      b.root.traverse((m) => { if (m.material && !Array.isArray(m.material)) m.material.dispose = () => {}; });
       b.fx.dispose();
       b.root.removeFromParent();
     }
@@ -1766,21 +1777,26 @@
     await nextFrame();
     tex = B.makeTextures();
     sceneU = B.makeSceneUniforms();
+    gfx.init(sceneU);
     applyTime();
-    scenePass.init(sceneU);
     scene.add(B.makeSky(sceneU));
-    map = new B.BrazilMap(window.BRASIL_GEO, sceneU, { labelRes: isMobile ? 1024 : 2048, starCount: isMobile ? 800 : 1400, cell: isMobile ? 0.42 : 0.27, debris: isMobile ? 2200 : 7000, hq: !isMobile });
+    map = new B.BrazilMap(window.BRASIL_GEO, sceneU, { labelRes: isMobile ? 1024 : 2048, starCount: isMobile ? 800 : 1400, cell: isMobile ? 0.42 : 0.27, debris: isMobile ? 2200 : 9000, gfx });
+    gfx.light.addWorld('map', map.heightU);
+    gfx.onScale = (ih) => { map.starU.uPR.value = ih / Math.max(1, window.innerHeight); };
     map.beam.mesh.layers.set(1);
     scene.add(map.group);
     if (window.MUNDO_GEO && B.VoxelPlanet) {
       loadingText.textContent = 'Montando o planeta em blocos…';
       await nextFrame();
-      planet = new B.VoxelPlanet(window.MUNDO_GEO, window.BRASIL_GEO, sceneU, isMobile ? { R: 60, n: 136, maskW: 2048, debris: 2200, hq: false } : { R: 70, n: 256, maskW: 4096, debris: 7000 });
+      planet = new B.VoxelPlanet(window.MUNDO_GEO, window.BRASIL_GEO, sceneU, isMobile ? { R: 60, n: 136, maskW: 2048, debris: 2200, gfx, sea: map.sea } : { R: 70, n: 256, maskW: 4096, debris: 9000, gfx, sea: map.sea });
+      gfx.light.addWorld('globe', planet.pu);
       scene.add(planet.root);
     } else {
       document.querySelector('.viewswitch').hidden = true;
     }
     stage = new B.Stage(sceneU);
+    weather = new B.Weather(sceneU, isMobile ? 2500 : 16000);
+    scene.add(weather.group);
     const restored = loadCraters();
     if (restored) setTimeout(() => toast(`${restored} cratera${restored > 1 ? 's' : ''} salva${restored > 1 ? 's' : ''} recuperada${restored > 1 ? 's' : ''}`, 3000), 1600);
     resize();
@@ -1788,20 +1804,28 @@
     syncSettingsUI();
     selectFx(settings.fx, false);
     clearPoint();
-    setLevel(Q.level);
+    applyGfx();
+    applyScene();
     loadingText.textContent = 'Aquecendo os efeitos…';
     await nextFrame();
+    // a contagem também é desenhada uma vez aqui atrás, para o navegador já deixar pronta
+    ui.countdown.hidden = false;
+    ui.body.classList.add('is-filming');
     try {
-      warmUp();
+      await warmUp();
+      await sleep(120);
     } catch (e) {
       console.error(e);
     }
+    ui.countdown.hidden = true;
+    ui.body.classList.remove('is-filming');
     orbit.active = true;
     orbit.speed = 0.035;
     requestAnimationFrame((t) => { last = t; frame(t); });
     ui.introReduced.checked = settings.reduced;
     ui.intro.hidden = false;
     loadingEl.classList.add('is-done');
+    try { sessionStorage.removeItem('bfx-retry'); } catch (e) { /* sem armazenamento */ }
     setTimeout(() => ui.btnEnter.focus({ preventScroll: true }), 50);
     syncUI();
   }
@@ -1815,9 +1839,10 @@
   window.BRASIL_FX = {
     get phase() { return phase; },
     get take() { return take; },
-    get quality() { return { ...Q, bloom: bloomPass.enabled }; },
+    get quality() { return { gpu: gpuName, fps: perf.fps, ms: gfx.ms, scale: gfx.scale, inside: [gfx.iw, gfx.ih], out: [gfx.ow, gfx.oh], rt: settings.rt }; },
+    gfx, settings, set(k, v) { settings[k] = v; if (k === 'out') resize(); applyGfx(); applyTime(); applyScene(); studio.sync(); }, photo: () => photo4K(),
     get map() { return map; },
-    renderer, scene, camera, controls, FU, sceneU: () => sceneU, scenePass,
+    renderer, scene, camera, controls, FU, sceneU: () => sceneU,
     /** avança n quadros manualmente (depuração com a aba oculta) */
     step(n = 1, dt = 1 / 60) {
       for (let i = 0; i < n; i++) tick(last + dt * 1000);
@@ -1825,6 +1850,7 @@
     /** congela o laço em tempo real para inspeção quadro a quadro */
     manual(on = true) { manual = on; },
     /** salta a tomada para o instante t (os efeitos são funções do tempo) */
+    direct(t) { const m = manual; manual = false; directShot(t); for (let i = 0; i < 90; i++) updateCamera(1 / 30); manual = m; fly.active = false; },
     seek(t) {
       if (!take) return;
       take.audioDet = null;
@@ -1841,6 +1867,9 @@
       return s;
     },
     fx: (id) => selectFx(id, false),
+    sea: (lon, lat) => setPoint(map.px(lon), map.pz(lat), -1),
+    /** posiciona a câmera: ângulo vertical, distância e giro (radianos) */
+    look(phi, r, th) { fly.active = false; orbit.active = false; camera.position.setFromSpherical(new THREE.Spherical(r, phi, th)).add(controls.target); },
     view: (v) => setView(v),
     get planet() { return planet; },
     planetPoint: (lat, lon) => {

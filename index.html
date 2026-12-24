@@ -11,10 +11,21 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@500;700;800&family=Instrument+Sans:wght@400;500&family=JetBrains+Mono:wght@400;500&display=swap">
-<link rel="stylesheet" href="css/style.css?v=9">
+<link rel="stylesheet" href="css/style.css?v=10">
 
 <!-- three.js via CDN. O módulo abaixo expõe THREE como global para os scripts clássicos,
      o que permite abrir o site direto pelo arquivo (file://) sem servidor local. -->
+<script>
+/* se algum arquivo falhar no caminho, tenta de novo uma vez antes de avisar */
+window.addEventListener('error', function (e) {
+  var t = e.target;
+  if (!t || t.tagName !== 'SCRIPT' || !t.src) return;
+  var k = 'bfx-retry';
+  try { if (!sessionStorage.getItem(k)) { sessionStorage.setItem(k, '1'); setTimeout(function () { location.reload(); }, 600); return; } sessionStorage.removeItem(k); } catch (x) {}
+  var l = document.getElementById('loading');
+  if (l) { l.classList.add('is-error'); document.getElementById('loadingText').textContent = 'A conexão falhou no meio do carregamento. Recarregue a página.'; }
+}, true);
+</script>
 <script type="importmap">
 {
   "imports": {
@@ -26,27 +37,30 @@
 <script type="module">
   import * as THREE from 'three';
   import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-  import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-  import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-  import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
   window.THREE = THREE;
-  window.THREE_ADDONS = { OrbitControls, EffectComposer, UnrealBloomPass, ShaderPass };
+  window.THREE_ADDONS = { OrbitControls };
 </script>
-<script defer src="js/brasil-geo.js?v=9"></script>
-<script defer src="js/mundo-geo.js?v=9"></script>
-<script defer src="js/util.js?v=9"></script>
-<script defer src="js/audio.js?v=9"></script>
-<script defer src="js/textures.js?v=9"></script>
-<script defer src="js/env.js?v=9"></script>
-<script defer src="js/volume.js?v=9"></script>
-<script defer src="js/particles.js?v=9"></script>
-<script defer src="js/parts.js?v=9"></script>
-<script defer src="js/map.js?v=9"></script>
-<script defer src="js/planet.js?v=9"></script>
-<script defer src="js/effects.js?v=9"></script>
-<script defer src="js/effects-extra.js?v=9"></script>
-<script defer src="js/effects-weather.js?v=9"></script>
-<script defer src="js/app.js?v=9"></script>
+<script defer src="js/brasil-geo.js?v=10"></script>
+<script defer src="js/mundo-geo.js?v=10"></script>
+<script defer src="js/util.js?v=10"></script>
+<script defer src="js/audio.js?v=10"></script>
+<script defer src="js/textures.js?v=10"></script>
+<script defer src="js/env.js?v=10"></script>
+<script defer src="js/volume.js?v=10"></script>
+<script defer src="js/rt.js?v=10"></script>
+<script defer src="js/ocean.js?v=10"></script>
+<script defer src="js/gfx.js?v=10"></script>
+<script defer src="js/particles.js?v=10"></script>
+<script defer src="js/parts.js?v=10"></script>
+<script defer src="js/map.js?v=10"></script>
+<script defer src="js/planet.js?v=10"></script>
+<script defer src="js/effects.js?v=10"></script>
+<script defer src="js/effects-extra.js?v=10"></script>
+<script defer src="js/effects-weather.js?v=10"></script>
+<script defer src="js/effects-plus.js?v=10"></script>
+<script defer src="js/weather.js?v=10"></script>
+<script defer src="js/studio.js?v=10"></script>
+<script defer src="js/app.js?v=10"></script>
 </head>
 <body>
 <canvas id="stage" aria-label="Mapa 3D do Brasil. Arraste para girar, role ou use pinça para aproximar, clique ou toque para marcar um ponto."></canvas>
@@ -168,47 +182,6 @@
   </nav>
 
   <div class="settings glass" id="settings" hidden>
-    <h2 class="settings-title">Ajustes</h2>
-    <label class="switch" for="optReduced">
-      <input type="checkbox" id="optReduced">
-      <span class="switch-ui" aria-hidden="true"></span>
-      <span class="switch-text">
-        <span>Reduzir efeitos visuais</span>
-        <small>Menos partículas e sem clarões fortes ou tremores</small>
-      </span>
-    </label>
-    <label class="switch" for="optCinematic">
-      <input type="checkbox" id="optCinematic" checked>
-      <span class="switch-ui" aria-hidden="true"></span>
-      <span class="switch-text">
-        <span>Câmera cinematográfica</span>
-        <small>Aproxima e gira devagar durante a tomada</small>
-      </span>
-    </label>
-    <label class="switch" for="optCrater">
-      <input type="checkbox" id="optCrater" checked>
-      <span class="switch-ui" aria-hidden="true"></span>
-      <span class="switch-text">
-        <span>Cratera em blocos</span>
-        <small>O chão vira blocos que voam e afundam. Ficam salvas: exploda de novo no mesmo lugar para cavar mais. Profundidade só visual</small>
-      </span>
-    </label>
-    <div class="seg-row">
-      <span id="segQ">Qualidade</span>
-      <div class="seg" role="group" aria-labelledby="segQ">
-        <button type="button" data-quality="auto" aria-pressed="true">Auto</button>
-        <button type="button" data-quality="ultra" aria-pressed="false">Ultra</button>
-        <button type="button" data-quality="media" aria-pressed="false">Média</button>
-        <button type="button" data-quality="leve" aria-pressed="false">Leve</button>
-      </div>
-    </div>
-    <div class="slider-row settings-light">
-      <label for="optLight">Intensidade da luz</label>
-      <input class="range" id="optLight" type="range" min="50" max="250" step="5" value="130">
-      <output id="optLightOut" for="optLight">130%</output>
-    </div>
-    <button class="btn-ghost settings-reset" id="btnResetCraters" type="button">Restaurar terreno (apagar crateras salvas)</button>
-    <p class="settings-keys mono">Espaço pausa · R repete · Backspace limpa o ponto · T reseta o mapa · M silencia · 1–9 efeitos · G globo · H hora do dia</p>
   </div>
 
   <div class="editor" id="editor" hidden>
@@ -258,6 +231,8 @@
 
   <p class="fiction-strip" role="note">Experiência fictícia · apenas efeitos visuais · sem cálculos reais de alcance ou danos</p>
 
+  <div class="fps mono" id="fpsMeter" hidden></div>
+  <button class="rec-stop" id="btnRecStop" type="button">Parar gravação</button>
   <div class="tooltip mono" id="tooltip" hidden></div>
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 </div>

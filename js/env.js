@@ -1,80 +1,100 @@
-/* Ambiente: ruído 3D compartilhado, biomas (cor e relevo por latitude/longitude),
-   hora do dia (sol, céu, noite) e a cúpula do céu. */
+/* Ambiente: ruído 3D gerado na placa de vídeo, biomas (cor e relevo por latitude/longitude),
+   relógio de 24 horas com atmosfera física (Rayleigh, Mie e ozônio), nuvens e clima. */
 (function () {
   'use strict';
   const B = (window.BFX = window.BFX || {});
   if (!window.THREE) return;
   const THREE = window.THREE;
 
-  // ------------------------------------------------------------ ruído 3D contínuo nas bordas
-  // R = "couve-flor" (Worley invertido, 3 oitavas) · G = ruído suave · B = Worley fino · A = suave fino
-  function noise3D(N) {
-    const rnd = B.util.rng(77123);
-    const worley = (n) => {
-      const pts = new Float32Array(n * n * n * 3);
-      for (let i = 0; i < pts.length; i++) pts[i] = rnd();
-      return (x, y, z) => {
-        const px = x * n, py = y * n, pz = z * n;
-        const ix = Math.floor(px), iy = Math.floor(py), iz = Math.floor(pz);
-        let best = 9;
-        for (let c = -1; c <= 1; c++) {
-          const kz = (iz + c + n) % n;
-          for (let b = -1; b <= 1; b++) {
-            const ky = (iy + b + n) % n;
-            for (let a = -1; a <= 1; a++) {
-              const o = ((kz * n + ky) * n + ((ix + a + n) % n)) * 3;
-              const dx = ix + a + pts[o] - px;
-              const dy = iy + b + pts[o + 1] - py;
-              const dz = iz + c + pts[o + 2] - pz;
-              const d = dx * dx + dy * dy + dz * dz;
-              if (d < best) best = d;
-            }
-          }
-        }
-        return 1 - Math.min(1, Math.sqrt(best));
-      };
-    };
-    const value = (n) => {
-      const lat = new Float32Array(n * n * n);
-      for (let i = 0; i < lat.length; i++) lat[i] = rnd();
-      return (x, y, z) => {
-        const px = x * n, py = y * n, pz = z * n;
-        const ix = Math.floor(px), iy = Math.floor(py), iz = Math.floor(pz);
-        let u = px - ix, v = py - iy, w = pz - iz;
-        u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v); w = w * w * (3 - 2 * w);
-        const x0 = ix % n, x1 = (ix + 1) % n, y0 = iy % n, y1 = (iy + 1) % n, z0 = iz % n, z1 = (iz + 1) % n;
-        const at = (a, b, c) => lat[(c * n + b) * n + a];
-        const l = (a, b, t) => a + (b - a) * t;
-        return l(l(l(at(x0, y0, z0), at(x1, y0, z0), u), l(at(x0, y1, z0), at(x1, y1, z0), u), v),
-          l(l(at(x0, y0, z1), at(x1, y0, z1), u), l(at(x0, y1, z1), at(x1, y1, z1), u), v), w);
-      };
-    };
-    const w1 = worley(5), w2 = worley(10), w3 = worley(20);
-    const v1 = value(4), v2 = value(8), v3 = value(16), v4 = value(32);
-    const data = new Uint8Array(N * N * N * 4);
-    let o = 0;
-    for (let k = 0; k < N; k++) {
-      const z = (k + 0.5) / N;
-      for (let j = 0; j < N; j++) {
-        const y = (j + 0.5) / N;
-        for (let i = 0; i < N; i++) {
-          const x = (i + 0.5) / N;
-          const b = w2(x, y, z), c = w3(x, y, z);
-          const s2 = v3(x, y, z), s3 = v4(x, y, z);
-          data[o++] = Math.min(255, (w1(x, y, z) * 0.62 + b * 0.27 + c * 0.11) * 255);
-          data[o++] = (v1(x, y, z) * 0.5 + v2(x, y, z) * 0.27 + s2 * 0.15 + s3 * 0.08) * 255;
-          data[o++] = Math.min(255, (b * 0.55 + c * 0.45) * 255);
-          data[o++] = (s2 * 0.6 + s3 * 0.4) * 255;
-        }
-      }
+  // ------------------------------------------------------------ utilitário: desenhar um retângulo cheio
+  const tri = new THREE.BufferGeometry();
+  tri.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
+  B.QUAD_VERT = /* glsl */ `
+    varying vec2 vUv;
+    void main() { vUv = position.xy * 0.5 + 0.5; gl_Position = vec4(position.xy, 0.0, 1.0); }
+  `;
+  const qcam = new THREE.Camera();
+  const qmesh = new THREE.Mesh(tri);
+  qmesh.frustumCulled = false;
+  const qscene = new THREE.Scene();
+  qscene.add(qmesh);
+  /** material de tela cheia */
+  B.passes = [];   // todos os passes de tela cheia, para compilar em paralelo na abertura
+  B.pass = (fragmentShader, uniforms, extra = {}) => {
+    const m = new THREE.ShaderMaterial({
+      vertexShader: B.QUAD_VERT, fragmentShader, uniforms, depthTest: false, depthWrite: false, blending: THREE.NoBlending, ...extra,
+    });
+    B.passes.push(m);
+    return m;
+  };
+  B.blit = (renderer, mat, target, layer = 0) => {
+    qmesh.material = mat;
+    const a = renderer.autoClear;
+    renderer.autoClear = false;
+    renderer.setRenderTarget(target, layer);
+    renderer.render(qscene, qcam);
+    renderer.autoClear = a;
+  };
+
+  // ------------------------------------------------------------ ruído 3D contínuo nas bordas (128³, feito na GPU)
+  // R = "couve-flor" (Worley invertido, 4 oitavas) · G = ruído suave · B = Worley fino · A = suave fino
+  const NOISE_FRAG = /* glsl */ `
+    uniform float uZ;
+    varying vec2 vUv;
+    uvec3 pcg(uvec3 v) {
+      v = v * 1664525u + 1013904223u;
+      v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+      v ^= v >> 16u;
+      v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+      return v;
     }
-    const t = new THREE.Data3DTexture(data, N, N, N);
+    vec3 h3(ivec3 c, int n, int s) {
+      c = ((c % n) + n) % n;
+      return vec3(pcg(uvec3(c + s * 131)) & 0xffffu) / 65535.0;
+    }
+    float worley(vec3 p, int n, int s) {
+      p *= float(n);
+      ivec3 i = ivec3(floor(p));
+      vec3 f = fract(p);
+      float b = 9.0;
+      for (int z = -1; z <= 1; z++) for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+        ivec3 o = ivec3(x, y, z);
+        vec3 d = vec3(o) + h3(i + o, n, s) - f;
+        b = min(b, dot(d, d));
+      }
+      return 1.0 - min(1.0, sqrt(b));
+    }
+    float value(vec3 p, int n, int s) {
+      p *= float(n);
+      ivec3 i = ivec3(floor(p));
+      vec3 f = fract(p);
+      f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+      #define H(a, b, c) h3(i + ivec3(a, b, c), n, s).x
+      return mix(mix(mix(H(0,0,0), H(1,0,0), f.x), mix(H(0,1,0), H(1,1,0), f.x), f.y),
+                 mix(mix(H(0,0,1), H(1,0,1), f.x), mix(H(0,1,1), H(1,1,1), f.x), f.y), f.z);
+    }
+    void main() {
+      vec3 p = vec3(vUv, uZ);
+      float w1 = worley(p, 5, 1), w2 = worley(p, 10, 2), w3 = worley(p, 20, 3), w4 = worley(p, 40, 4);
+      float v1 = value(p, 4, 5), v2 = value(p, 8, 6), v3 = value(p, 16, 7), v4 = value(p, 32, 8);
+      gl_FragColor = vec4(w1 * 0.60 + w2 * 0.27 + w3 * 0.09 + w4 * 0.04, v1 * 0.5 + v2 * 0.27 + v3 * 0.15 + v4 * 0.08,
+        w2 * 0.48 + w3 * 0.34 + w4 * 0.18, v3 * 0.6 + v4 * 0.4);
+    }
+  `;
+  function noise3D(renderer, N) {
+    const rt = new THREE.WebGL3DRenderTarget(N, N, N, { depthBuffer: false });
+    const t = rt.texture;
     t.format = THREE.RGBAFormat;
     t.type = THREE.UnsignedByteType;
     t.minFilter = t.magFilter = THREE.LinearFilter;
     t.wrapS = t.wrapT = t.wrapR = THREE.RepeatWrapping;
-    t.unpackAlignment = 1;
-    t.needsUpdate = true;
+    const m = B.pass(NOISE_FRAG, { uZ: { value: 0 } });
+    for (let k = 0; k < N; k++) {
+      m.uniforms.uZ.value = (k + 0.5) / N;
+      B.blit(renderer, m, rt, k);
+    }
+    renderer.setRenderTarget(null);
+    m.dispose();
     return t;
   }
 
@@ -171,7 +191,7 @@
     lerp3(c, C.desert, des);
     const mt = range(lat, lon);
     const rough = Math.max(0, n2 + 0.5);
-    const h = mt * (0.45 + 1.1 * rough) + Math.max(0, n2) * 0.3 + Math.max(0, n + 0.05) * 1.5;
+    const h = mt * (0.45 + 1.1 * rough) + Math.max(0, n + 0.05) * 1.7;
     lerp3(c, C.rock, ss(0.7, 2.0, h) * 0.85);
     const snow = ss(2.5 - Math.abs(lat) * 0.014, 3.5 - Math.abs(lat) * 0.014, h);
     let ice = Math.max(blob(ICE, lat, lon, n * 0.5), ss(76, 80, Math.abs(lat)), lat < 0 ? ss(61, 63, -lat) : 0);
@@ -184,81 +204,224 @@
     return out;
   };
 
-  // ------------------------------------------------------------ hora do dia
+  // ------------------------------------------------------------ relógio: sol, lua, luz ambiente
   const L = (r, g, b) => new THREE.Vector3(r, g, b);
-  const TIMES = {
-    dia: {
-      nome: 'Dia', sun: L(-0.42, 0.78, 0.46), sunG: L(-0.35, 0.62, 0.7), key: L(2.7, 2.5, 2.2), amb: L(0.42, 0.55, 0.78),
-      zen: L(0.075, 0.2, 0.5), hor: L(0.52, 0.66, 0.82), hor2: L(0.42, 0.58, 0.8), glow: L(0.9, 0.8, 0.6), night: 0, stars: 0, expo: 0.86,
-    },
-    tarde: {
-      nome: 'Entardecer', sun: L(-0.8, 0.4, -0.42), sunG: L(-0.72, 0.4, 0.42), key: L(3.0, 1.85, 1.08), amb: L(0.27, 0.33, 0.5),
-      zen: L(0.03, 0.055, 0.14), hor: L(0.85, 0.36, 0.13), hor2: L(0.17, 0.15, 0.24), glow: L(1.2, 0.52, 0.2), night: 0, stars: 0.35, expo: 1.0,
-    },
-    noite: {
-      nome: 'Noite', sun: L(0.45, 0.62, -0.5), sunG: L(0.62, 0.3, -0.55), key: L(0.26, 0.36, 0.58), amb: L(0.085, 0.12, 0.2),
-      zen: L(0.0025, 0.005, 0.013), hor: L(0.014, 0.026, 0.05), hor2: L(0.01, 0.018, 0.036), glow: L(0.06, 0.08, 0.12), night: 1, stars: 1, expo: 1.3,
-    },
+  const clamp01 = (x) => Math.min(1, Math.max(0, x));
+  /** cor da luz direta depois de atravessar a atmosfera, para uma elevação em graus */
+  function sunColor(el) {
+    const e = Math.max(el, -1.5);
+    const m = 1 / (Math.sin((e * Math.PI) / 180) + 0.50572 * Math.pow(e + 6.07995, -1.6364));
+    const mie = 0.055 * m;
+    const f = (b) => Math.exp(-(b * m * 0.92 + mie));
+    const up = ss(-2.5, 3, el);
+    const k = 3.35 * (1 + 0.55 * (1 - ss(5, 40, el))) * up;
+    return L(f(0.046) * k, f(0.115) * k, f(0.262) * k);
+  }
+  const AMB = [ // elevação do sol -> luz ambiente
+    [-18, 0.055, 0.080, 0.145], [-6, 0.15, 0.16, 0.27], [0, 0.26, 0.25, 0.36], [10, 0.30, 0.345, 0.47], [35, 0.39, 0.50, 0.70], [70, 0.42, 0.55, 0.78],
+  ];
+  function ambient(el) {
+    let i = 0;
+    while (i < AMB.length - 2 && el > AMB[i + 1][0]) i++;
+    const a = AMB[i], b = AMB[i + 1];
+    const t = clamp01((el - a[0]) / (b[0] - a[0]));
+    return L(a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, a[3] + (b[3] - a[3]) * t);
+  }
+  B.TIMES = { dia: { nome: 'Dia', h: 10 }, tarde: { nome: 'Entardecer', h: 16.7 }, noite: { nome: 'Noite', h: 21.5 } };
+  B.WEATHER = {
+    limpo: { nome: 'Céu limpo', cover: 0.12, fog: 0.0, rain: 0, snow: 0, sun: 1, amb: 1 },
+    nuvens: { nome: 'Nuvens', cover: 0.5, fog: 0.06, rain: 0, snow: 0, sun: 0.88, amb: 1 },
+    nublado: { nome: 'Nublado', cover: 0.95, fog: 0.22, rain: 0, snow: 0, sun: 0.22, amb: 0.9 },
+    chuva: { nome: 'Chuva', cover: 1.0, fog: 0.38, rain: 0.7, snow: 0, sun: 0.10, amb: 0.72 },
+    tempestade: { nome: 'Tempestade', cover: 1.0, fog: 0.5, rain: 1, snow: 0, sun: 0.04, amb: 0.46, bolts: 1 },
+    neve: { nome: 'Neve', cover: 0.95, fog: 0.5, rain: 0, snow: 1, sun: 0.22, amb: 1.05 },
+    neblina: { nome: 'Neblina', cover: 0.7, fog: 1.0, rain: 0, snow: 0, sun: 0.4, amb: 0.95 },
   };
-  B.TIMES = TIMES;
-  /** aplica a hora do dia aos uniforms da cena; space = vista do planeta */
-  B.applyTime = function (u, id, space) {
-    const T = TIMES[id] || TIMES.tarde;
-    u.uKeyDir.value.copy(space ? T.sunG : T.sun).normalize();
-    u.uKeyCol.value.copy(T.key);
-    u.uAmbient.value.copy(T.amb);
-    u.uSkyZen.value.copy(T.zen);
-    u.uSkyHor.value.copy(T.hor);
-    u.uSkyHor2.value.copy(T.hor2);
-    u.uSkyGlow.value.copy(T.glow);
-    u.uNight.value = T.night;
-    u.uStarK.value = space ? 1 : T.stars;
+  /** aplica hora (0–24) e clima aos uniforms da cena; space = vista do planeta. Devolve a exposição base. */
+  B.applyTime = function (u, hour, weather, space) {
+    const W = B.WEATHER[weather] || B.WEATHER.limpo;
+    const a = ((hour - 6) / 12) * Math.PI;             // 6 h = nascente, 18 h = poente
+    const el = Math.sin(a) * 66;                        // elevação do sol em graus
+    const er = (el * Math.PI) / 180;
+    const sun = L(Math.cos(a), 0, -0.42).normalize().multiplyScalar(Math.cos(er));
+    sun.y = Math.sin(er);
+    u.uSunDir.value.copy(sun);
+    const night = 1 - ss(-9, -1.5, el);
+    const key = sunColor(el);
+    const dir = sun.clone();
+    if (el < -2.2) {                                    // a lua assume
+      dir.set(0.45, 0.62, -0.5).normalize();
+      const k = ss(-2.2, -9, el) * -1 + 1;
+      key.set(0.24, 0.335, 0.54).multiplyScalar(1 - k * 0.9);
+    }
+    if (space) {
+      const day = ss(-6, 20, el);
+      dir.set(-0.72 + 0.3 * day, 0.30 + 0.34 * day, 0.42 + 0.25 * day);
+      if (night > 0.5) { dir.set(0.62, 0.3, -0.55); key.set(0.5, 0.62, 0.85); }
+      dir.normalize();
+    }
+    const cl = space ? 1 : W.sun;
+    u.uKeyDir.value.copy(dir);
+    u.uKeyCol.value.copy(key).multiplyScalar(cl);
+    u.uAmbient.value.copy(ambient(el)).multiplyScalar(space ? 1 : W.amb);
+    if (!space && W.cover > 0.6) {                      // céu fechado: luz ambiente cinza
+      const m = (u.uAmbient.value.x + u.uAmbient.value.y + u.uAmbient.value.z) / 3;
+      u.uAmbient.value.lerp(L(m * 0.96, m, m * 1.06), (W.cover - 0.6) * 2);
+    }
+    u.uNight.value = night;
+    u.uStarK.value = space ? 1 : night * (1 - W.cover);
     u.uSpace.value = space ? 1 : 0;
-    return T;
+    u.uCover.value = space ? 0.3 : W.cover;
+    u.uSkySun.value = cl;
+    u.uFogD.value = space ? 0 : W.fog;
+    u.uWet.value = space ? 0 : W.rain;
+    u.uSnow.value = space ? 0 : W.snow;
+    B.skyDirty = true;
+    return (0.92 + 0.12 * (1 - ss(5, 40, el))) * (1 + 0.34 * night + 0.30 * ss(7, 0, el) * ss(-11, -4, el));
   };
   B.envUniforms = function () {
+    const R = B.renderer;
+    if (!B.noise3) B.noise3 = noise3D(R, B.lowEnd ? 64 : 128);
+    if (!B.skyRT) {
+      B.skyRT = new THREE.WebGLRenderTarget(B.lowEnd ? 256 : 512, B.lowEnd ? 128 : 256, {
+        type: THREE.HalfFloatType, depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter,
+        wrapS: THREE.RepeatWrapping, wrapT: THREE.ClampToEdgeWrapping,
+      });
+    }
     return {
-      uSkyZen: { value: L(0, 0, 0) }, uSkyHor: { value: L(0, 0, 0) }, uSkyHor2: { value: L(0, 0, 0) }, uSkyGlow: { value: L(0, 0, 0) },
+      uSunDir: { value: L(0, 1, 0) }, uSkyTex: { value: B.skyRT.texture }, uSkySun: { value: 1 }, uCover: { value: 0.2 },
       uNight: { value: 0 }, uStarK: { value: 1 }, uSpace: { value: 0 },
-      uNoise3: { value: B.noise3 || (B.noise3 = noise3D(B.lowEnd ? 48 : 64)) },
-      uSmokeSh: { value: new THREE.Vector4(0, 0, 0, 0) },  // centro e raio da nuvem que faz sombra no chão
-      uSmokeK: { value: 0 },
+      uFogD: { value: 0 }, uWet: { value: 0 }, uSnow: { value: 0 },
+      uNoise3: { value: B.noise3 },
+      uWind: { value: new THREE.Vector2(0.6, 0.25) },
       uCloudA: { value: 1 },
+      uFrame: { value: 0 },                              // sorteio por quadro (raios e volumes)
     };
   };
   B.ENV_GLSL = /* glsl */ `
-    uniform vec3 uSkyZen;
-    uniform vec3 uSkyHor;
-    uniform vec3 uSkyHor2;
-    uniform vec3 uSkyGlow;
+    uniform vec3 uSunDir;
+    uniform sampler2D uSkyTex;
+    uniform float uCover;
     uniform float uNight;
     uniform float uStarK;
     uniform float uSpace;
+    uniform float uFogD;
+    uniform float uWet;
+    uniform float uSnow;
     uniform sampler3D uNoise3;
-    uniform vec4 uSmokeSh;
-    uniform float uSmokeK;
+    vec4 N3(vec3 p) { return textureLod(uNoise3, p, 0.0); }
+    uniform vec2 uWind;
     uniform float uCloudA;
+    uniform float uFrame;
 
-    vec3 skyColor(vec3 d) {
-      float h = max(d.y, 0.0);
-      vec2 a = d.xz + vec2(1e-4);
-      vec2 b = uKeyDir.xz + vec2(1e-4);
-      float toSun = 0.5 + 0.5 * dot(a, b) / (length(a) * length(b));
-      vec3 hor = mix(uSkyHor2, uSkyHor, toSun * toSun * toSun);
-      vec3 c = mix(hor, uSkyZen, 1.0 - exp(-h * 5.5));
-      float s = max(dot(d, uKeyDir), 0.0);
-      c += uSkyGlow * (pow(s, 6.0) * 0.10 + pow(s, 48.0) * 0.35);
-      return c * (0.3 + 0.7 * uDim);
+    vec2 skyUv(vec3 d) {
+      float el = asin(clamp(d.y, -1.0, 1.0)) / 1.5707963;
+      return vec2(atan(d.z, d.x + 1e-6) / 6.2831853, 0.5 + 0.5 * sign(el) * sqrt(abs(el)));
     }
-    // sombra da nuvem da explosão (esfera macia) projetada na direção do sol
-    float smokeShadow(vec3 p) {
-      if (uSmokeK < 0.01) return 1.0;
-      vec3 q = uSmokeSh.xyz - p;
-      float t = max(dot(q, uKeyDir), 0.0);
-      float d = length(q - uKeyDir * t) / max(uSmokeSh.w, 0.01);
-      return 1.0 - uSmokeK * (1.0 - smoothstep(0.45, 1.15, d)) * step(0.001, t);
+    vec3 skyLod(vec3 d, float lod) { return textureLod(uSkyTex, skyUv(d), lod).rgb * (0.3 + 0.7 * uDim); }
+    vec3 skyColor(vec3 d) { return skyLod(d, 0.0); }
+
+    float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+    float ignT(vec2 p) { return ign(p + 5.588238 * mod(uFrame, 64.0)); }
+  `;
+
+  // ------------------------------------------------------------ céu físico, assado num mapa pequeno
+  const SKYBAKE = /* glsl */ `
+    uniform vec3 uSunDir;
+    uniform float uSkySun;
+    uniform float uCover;
+    uniform float uNight;
+    uniform float uTime;
+    uniform float uFogD;
+    uniform vec3 uAmbient;
+    uniform vec3 uKeyCol;
+    uniform vec3 uKeyDir;
+    uniform sampler3D uNoise3;
+    vec4 N3(vec3 p) { return textureLod(uNoise3, p, 0.0); }
+    varying vec2 vUv;
+    const vec3 BR = vec3(5.802e-6, 13.558e-6, 33.1e-6);
+    const float BM = 3.996e-6;
+    const vec3 BO = vec3(0.650e-6, 1.881e-6, 0.085e-6);
+    const float RG = 6360e3;
+    const float RA = 6440e3;
+    float exitDist(vec3 o, vec3 d, float r) { float b = dot(o, d); float c = dot(o, o) - r * r; float h = b * b - c; return h < 0.0 ? -1.0 : -b + sqrt(h); }
+    vec3 dens(float h) { return vec3(exp(-h / 8000.0), exp(-h / 1200.0), max(0.0, 1.0 - abs(h - 25000.0) / 15000.0)); }
+    vec3 scatter(vec3 rd) {
+      vec3 ro = vec3(0.0, RG + 600.0, 0.0);
+      float tm = exitDist(ro, rd, RA);
+      float b = dot(ro, rd);
+      float c = dot(ro, ro) - RG * RG;
+      float h = b * b - c;
+      if (h > 0.0 && -b - sqrt(h) > 0.0) tm = min(tm, -b - sqrt(h));
+      float ds = tm / 28.0;
+      vec3 od = vec3(0.0);
+      vec3 sr = vec3(0.0), sm = vec3(0.0), ms = vec3(0.0);
+      for (int i = 0; i < 28; i++) {
+        vec3 p = ro + rd * (float(i) + 0.5) * ds;
+        vec3 dn = dens(length(p) - RG) * ds;
+        od += dn;
+        float tl = exitDist(p, uSunDir, RA);
+        float bl = dot(p, uSunDir);
+        float hl = bl * bl - (dot(p, p) - RG * RG);
+        float shade = hl > 0.0 && bl < 0.0 ? 0.0 : 1.0;
+        vec3 ol = vec3(0.0);
+        float dl = tl / 8.0;
+        for (int j = 0; j < 8; j++) ol += dens(length(p + uSunDir * (float(j) + 0.5) * dl) - RG) * dl;
+        vec3 o = od + ol;
+        vec3 T = exp(-(BR * o.x + BM * 1.1 * o.y + BO * o.z));
+        sr += T * dn.x * shade;
+        sm += T * dn.y * shade;
+        // rebotes múltiplos aproximados: ilumina o crepúsculo e clareia o horizonte
+        ms += exp(-(BR * (od.x + ol.x * 0.35) + BM * od.y + BO * (od.z + ol.z * 0.5))) * dn.x * smoothstep(-0.22, 0.12, dot(normalize(p), uSunDir));
+      }
+      float mu = dot(rd, uSunDir);
+      float pr = 0.0596831 * (1.0 + mu * mu);
+      float g = 0.76;
+      float pm = 0.1193662 * ((1.0 - g * g) * (1.0 + mu * mu)) / ((2.0 + g * g) * pow(1.0 + g * g - 2.0 * g * mu, 1.5));
+      return (sr * BR * pr + sm * BM * pm + ms * BR * 0.030) * 20.0;
+    }
+    void main() {
+      float az = vUv.x * 6.2831853;
+      float s = vUv.y * 2.0 - 1.0;
+      float el = sign(s) * s * s * 1.5707963;
+      float below = min(el, 0.0);
+      el = max(el, 0.004);
+      vec3 d = vec3(cos(el) * cos(az), sin(el), cos(el) * sin(az));
+      vec3 c = scatter(d) + vec3(0.0022, 0.0042, 0.0105) * (1.0 - 0.5 * d.y);
+      float lc = dot(c, vec3(0.2126, 0.7152, 0.0722));
+      c = max(mix(vec3(lc), c, 1.16), 0.0);
+      // nuvens numa camada curva, com espessura e borda iluminada
+      float cov = uCover;
+      c *= mix(1.0, 0.30, smoothstep(0.6, 1.0, cov) * (1.0 - uSkySun));
+      if (cov > 0.02) {
+        vec2 p = d.xz / (d.y + 0.16);
+        vec3 q = vec3(p * 0.16 + uTime * 0.0011, 0.31 + uTime * 0.0004);
+        float w = N3(q * 0.6).g - 0.5;
+        float n = N3(q + w * 0.25).g * 0.55 + N3(q * 2.7 + w * 0.4).r * 0.30 + N3(q * 7.1).b * 0.15;
+        float th = mix(0.70, 0.26, cov);
+        float dn = smoothstep(th, th + 0.24, n);
+        vec3 q2 = q + vec3(uKeyDir.xz * 0.035, 0.0);
+        float n2 = N3(q2 + w * 0.25).g * 0.55 + N3(q2 * 2.7 + w * 0.4).r * 0.30 + 0.075;
+        float od = smoothstep(th, th + 0.34, n2) * 2.6;
+        float mu = max(dot(d, uKeyDir), 0.0);
+        vec3 lit = uKeyCol * (0.24 * exp(-od) + 0.05 + 0.9 * pow(mu, 14.0) * exp(-od * 1.8)) + uAmbient * mix(0.62, 0.42, cov * dn);
+        lit = mix(lit, c * 1.3, 0.3 * exp(-d.y * 9.0));
+        c = mix(c, lit, dn * smoothstep(0.0, 0.10, d.y) * mix(0.9, 0.99, cov));
+      }
+      // neblina clareia o horizonte
+      c = mix(c, uAmbient * 0.95 + uKeyCol * 0.06, clamp(uFogD * exp(-d.y * 3.5), 0.0, 1.0) * 0.92);
+      c *= mix(1.0, 0.55, smoothstep(0.0, -0.8, below));
+      gl_FragColor = vec4(min(c, vec3(60.0)), 1.0);
     }
   `;
+  /** refaz o mapa do céu quando a hora muda ou, devagar, por causa das nuvens */
+  B.updateSky = function (renderer, u, time) {
+    if (!B.skyMat) B.skyMat = B.pass(SKYBAKE, Object.assign({}, u));
+    if (!B.skyDirty && time - (B._skyT || 0) < 0.1) return;
+    B.skyDirty = false;
+    B._skyT = time;
+    B.blit(renderer, B.skyMat, B.skyRT);
+  };
 
   // ------------------------------------------------------------ cúpula do céu
   const SKY_VERT = /* glsl */ `
@@ -266,7 +429,7 @@
     void main() {
       vDir = position;
       vec4 p = projectionMatrix * vec4(mat3(viewMatrix) * position, 1.0);
-      gl_Position = p.xyww;
+      gl_Position = vec4(p.xy, p.w * 0.9999999, p.w);
     }
   `;
   const SKY_FRAG = () => B.SCENE_GLSL + /* glsl */ `
@@ -276,27 +439,28 @@
       // via láctea: faixa de poeira e estrelas não resolvidas
       vec3 ax = normalize(vec3(0.35, 0.5, -0.79));
       float band = dot(d, ax);
-      float n = texture(uNoise3, d * 1.1 + 0.2).g;
-      float n2 = texture(uNoise3, d * 3.1 + 0.6).g;
+      float n = N3(d * 1.1 + 0.2).g;
+      float n2 = N3(d * 3.1 + 0.6).g;
       float w = exp(-band * band * 14.0);
       float dust = smoothstep(0.42, 0.72, n * 0.6 + n2 * 0.4 + (0.12 - abs(band)) * 0.6);
       vec3 mw = mix(vec3(0.011, 0.015, 0.026), vec3(0.035, 0.028, 0.024), exp(-band * band * 60.0)) * w * (0.35 + 1.5 * n * n2) * (1.0 - 0.8 * dust * exp(-band * band * 90.0));
       vec3 space = vec3(0.0012, 0.0018, 0.0035) + mw;
       vec3 col = mix(skyColor(d) + mw * uStarK * smoothstep(0.02, 0.4, d.y) * 0.8, space * (0.3 + 0.7 * uDim), uSpace);
-      // disco do sol (ou da lua)
+      // disco do sol (ou da lua) com escurecimento da borda
       float s = dot(d, uKeyDir);
-      float disc = smoothstep(0.99955, 0.9998, s);
-      col += uKeyCol * disc * mix(9.0, 5.0, uNight) + uKeyCol * pow(max(s, 0.0), 900.0) * 0.8;
+      float disc = smoothstep(0.99962, 0.99984, s);
+      float hide = 1.0 - (1.0 - uSpace) * smoothstep(0.3, 0.75, uCover);
+      col += uKeyCol * (disc * mix(14.0, 4.0, uNight) + pow(max(s, 0.0), 1400.0) * 0.7) * hide;
       gl_FragColor = vec4(col, 1.0);
     }
   `;
   B.makeSky = function (sceneU) {
     const m = new THREE.Mesh(
       new THREE.SphereGeometry(1, 48, 32),
-      new THREE.ShaderMaterial({ uniforms: Object.assign({}, sceneU), vertexShader: SKY_VERT, fragmentShader: SKY_FRAG(), side: THREE.BackSide, depthWrite: false, depthTest: false }),
+      new THREE.ShaderMaterial({ uniforms: Object.assign({}, sceneU), vertexShader: SKY_VERT, fragmentShader: SKY_FRAG(), side: THREE.BackSide, depthWrite: false, depthFunc: THREE.LessEqualDepth }),
     );
     m.frustumCulled = false;
-    m.renderOrder = -100;
+    m.renderOrder = 50; // por último entre os opacos: só pinta onde não há nada na frente
     return m;
   };
 })();

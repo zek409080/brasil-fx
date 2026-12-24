@@ -457,6 +457,7 @@
 
   // ---------------------------------------------------------------- blocos soltos
   const BLOCK_VERT = /* glsl */ `
+    invariant gl_Position;
     varying vec3 vWorld;
     varying vec3 vNormal;
     varying vec3 vCol;
@@ -479,13 +480,11 @@
       vec3 spec;
       sceneLights(vWorld, n, V, 40.0, diff, spec);
       float up = 0.5 + 0.5 * n.y;
-      float g = texture(uNoise3, vWorld * 1.7).a;
-      vec3 L = (uAmbient * (0.35 + 0.65 * up) + uKeyCol * max(dot(n, uKeyDir), 0.0) * smokeShadow(vWorld) + uKeyCol * vec3(0.10, 0.08, 0.05) * (1.0 - up)) * uDim + diff * 0.22;
+      float g = N3(vWorld * 1.7).a;
+      vec3 L = (uAmbient * (0.35 + 0.65 * up) + uKeyCol * max(dot(n, uKeyDir), 0.0) + uKeyCol * vec3(0.10, 0.08, 0.05) * (1.0 - up)) * uDim + diff * 0.22;
       vec3 col = min(vCol, vec3(1.0)) * (0.7 + 0.6 * g) * L + spec * 0.02;
       // cor acima de 1 = brasa: brilha sem depender da luz (o bloom espalha)
       col += max(vCol - vec3(1.0), vec3(0.0)) * (0.55 + 0.6 * g) * (0.75 + 0.25 * up);
-      float fd = distance(vWorld, cameraPosition);
-      if (uSpace < 0.5) col = mix(col, skyColor(normalize(vec3(-V.x, 0.0, -V.z))), smoothstep(uFog.x, uFog.y, fd));
       gl_FragColor = vec4(col, 1.0);
     }
   `;
@@ -500,8 +499,7 @@
     const pre = new THREE.InstancedMesh(mesh.geometry, mat, mesh.count);
     pre.instanceMatrix = mesh.instanceMatrix;
     pre.frustumCulled = false;
-    pre.renderOrder = -10;
-    mesh.renderOrder = -5;
+    pre.layers.set(2);
     mesh.add(pre);
     return pre;
   }
@@ -522,6 +520,7 @@
     constructor(sceneU, max) {
       this.max = max;
       this.list = [];
+      this.at = new Array(max);
       this.next = 0;
       this.mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), blockMaterial(sceneU), max);
       this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -533,6 +532,7 @@
         this.mesh.setColorAt(k, col);
       }
       this.mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+      depthPrepass(this.mesh);
       this._m = new THREE.Matrix4();
       this._q = new THREE.Quaternion();
       this._p = new THREE.Vector3();
@@ -559,7 +559,7 @@
       d.slot = slot;
       this._color(d, 0);
       this.mesh.setColorAt(slot, this._c);
-      this.list = this.list.filter((o) => o.slot !== slot);
+      this.at[slot] = d;      // quem ocupava a vaga sai sozinho na próxima atualização
       this.list.push(d);
     }
 
@@ -569,12 +569,14 @@
     }
 
     update(t, groundAt) {
+      this.mesh.visible = this.list.length > 0;
       if (!this.list.length) return;
       const g = 9;
       const m = this._m;
       const keep = [];
       let recolor = false;
       for (const d of this.list) {
+        if (this.at[d.slot] !== d) continue;
         const tt = t - d.t0;
         if (tt < 0) { this.mesh.setMatrixAt(d.slot, m.makeScale(0, 0, 0)); keep.push(d); continue; }
         let px, y, pz, sc;
