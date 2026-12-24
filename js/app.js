@@ -586,6 +586,8 @@
 
   function endTake() {
     if (!take) return;
+    if (take.unsaved) saveCraters();
+    setSteer(false);
     if (take.missile) take.missile.dispose();
     take.fx.dispose();
     take.root.removeFromParent();
@@ -605,7 +607,7 @@
   }
   // crateras salvas no navegador: refeitas ao abrir a página
   const CRATER_KEY = 'brasil-fx:crateras';
-  const MAX_SAVED = 400;
+  const MAX_SAVED = 1200;
   function saveCraters() {
     try {
       const data = { v: 1, map: map.history.slice(-MAX_SAVED), planet: planet ? planet.history.slice(-MAX_SAVED) : [] };
@@ -633,6 +635,7 @@
     audio.resume();
     if (repeat && lastTake.point.kind !== (view === 'globe' ? 'planet' : 'map')) setView(lastTake.point.kind === 'planet' ? 'globe' : 'map', true);
     endTake();
+    gfx.smoke.sweep();
     map.clearDebris();
     if (planet) planet.clearDebris();
     closeSettings();
@@ -669,7 +672,9 @@
     const fx = def.build({
       root, origin, base: terr().baseAt(origin.x, origin.z), q: Q.particles * settings.parts, reduced: settings.reduced, r: U.rng(seed),
       tex, stage, camera, audio, bus, water: terr().water.on ? terr().water : null, isSea: (x, z) => terr().isSea(x, z), level: view === 'globe' ? planet.R : 0,
+      seed, smoke: gfx.smoke, groundAt: (x, z) => terr().groundAt(x, z), baseAt: (x, z) => terr().baseAt(x, z), rec: repeat && lastTake.rec && lastTake.rec.length ? lastTake.rec : null,
     });
+    if (!repeat || !(lastTake.rec && lastTake.rec.length)) lastTake.rec = fx.rec || null;
     const missile = settings.missile
       ? B.buildMissile({ root, origin, H: map.H, q: Q.particles * settings.parts, reduced: settings.reduced, r: U.rng(seed ^ 0x51ed), tex, stage, camera, audio, bus })
       : null;
@@ -700,14 +705,14 @@
     if (view !== 'globe') controls.maxDistance = Math.max(controls.maxDistance, r0 * 1.8);
     take.aim = aim.clone();
     take.r0 = r0;
-    const shot = { cinema: [1.02, 1.05, 0.03], heli: [1.15, 1.12, 0.16], dolly: [1.6, 1.24, 0.012], orbita: [1, 1.0, 0.055], rasante: [0.92, 1.40, 0.04], aerea: [1.35, 0.62, 0.03], topo: [1.5, 0.08, 0.05] }[settings.shot];
+    const shot = def.control ? null : { cinema: [1.02, 1.05, 0.03], heli: [1.15, 1.12, 0.16], dolly: [1.6, 1.24, 0.012], orbita: [1, 1.0, 0.055], rasante: [0.92, 1.40, 0.04], aerea: [1.35, 0.62, 0.03], topo: [1.5, 0.08, 0.05] }[settings.shot];
     if (shot) {
       flyTo(aim, r0 * shot[0], shot[1], null, 0.9);
       orbit.active = true;
       orbit.speed = shot[2];
       orbit.push = 0;
     } else {
-      flyTo(aim, Math.min(Math.max(sph.radius, r0 * 0.9), r0 * 1.6), clamp(sph.phi, 0.6, 1.1), null, 0.9);
+      flyTo(aim, Math.min(Math.max(sph.radius, r0 * 0.9), r0 * 1.6), clamp(sph.phi, 0.6, def.control ? 0.95 : 1.1), null, 0.9);
       orbit.active = false;
     }
     syncUI();
@@ -715,6 +720,7 @@
 
   function clearAll() {
     endTake();
+    gfx.smoke.clear();
     map.clearDebris();
     if (planet) planet.clearDebris();
     phase = 'idle';
@@ -724,7 +730,7 @@
     orbit.active = false;
     clearPoint();
     setSheet(true);
-    ui.timelineFill.style.transform = 'scaleX(0)';
+    ui.timelineFill.style.transform = 'translateX(-100%)';
     ui.timecode.textContent = U.timecode(0);
     syncUI();
   }
@@ -750,6 +756,9 @@
     let dirty = false;
     const o = take.origin;
     const ground = terr();
+    // marcas criadas durante a cena (raio guiado, astros jogados com o clique)
+    const live = take.fx.live;
+    if (live && live.length) for (const h of live.splice(0)) take.hits.push(Object.assign({ done: false, i: take.hits.length }, h));
     for (const h of take.hits) {
       if (h.done || t < h.t) continue;
       h.done = true;
@@ -767,7 +776,7 @@
       if (!h.raise) take.depth = Math.max(take.depth || 0, dep);
       dirty = true;
     }
-    if (dirty) saveCraters();
+    if (dirty) { if (live) take.unsaved = true; else saveCraters(); }
   }
 
   function finishTake() {
@@ -833,7 +842,8 @@
 
     stage.reset();
     if (take.missile) take.missile.update(t);
-    if (t >= 0 && take.hits.length) applyHits(t);
+    if (t >= 0 && (take.hits.length || take.fx.live)) applyHits(t);
+    if (take.fx.steer) steerTake(dt, t);
     const f = take.fx.update(t);
     terr().updateBlocks(t);
     stage.dim = f.dim;
@@ -852,7 +862,7 @@
     shakeAmp = settings.reduced ? 0 : f.shake * settings.shake;
 
     const dur = take.fx.duration;
-    ui.timelineFill.style.transform = `scaleX(${clamp01((t + COUNT) / (dur + COUNT)).toFixed(4)})`;
+    ui.timelineFill.style.transform = `translateX(${((clamp01((t + COUNT) / (dur + COUNT)) - 1) * 100).toFixed(2)}%)`;
     const tc = U.timecode(t);
     if (tc !== lastTc) {
       lastTc = tc;
@@ -883,7 +893,7 @@
 
   // ------------------------------------------------------------ interface: estado dos botões e rótulos
   function syncUI() {
-    const busy = phase === 'countdown' || phase === 'running';
+    const busy = !!take && (phase === 'countdown' || phase === 'running');
     ui.btnStart.disabled = !point || busy;
     ui.btnPause.disabled = !busy;
     ui.btnRepeat.disabled = !lastTake;
@@ -892,8 +902,8 @@
     const fxDef = B.EFFECTS.find((f) => f.id === settings.fx) || B.EFFECTS[0];
     let label;
     if (take && take.paused) label = 'Pausado';
-    else if (phase === 'countdown') label = 'Contagem · ' + take.def.code;
-    else if (phase === 'running') label = take.def.code + ' · ' + take.def.name;
+    else if (busy && phase === 'countdown') label = 'Contagem · ' + take.def.code;
+    else if (busy) label = take.def.code + ' · ' + take.def.name;
     else if (phase === 'done') label = 'Tomada concluída';
     else label = point ? 'Pronto · ' + fxDef.code : 'Marque um ponto';
     ui.timelineLabel.textContent = label;
@@ -1033,6 +1043,12 @@
   let down = null;
   let multi = false;
   canvas.addEventListener('pointerdown', (e) => {
+    if (steer.on) {
+      steerPointer(e);
+      if (e.isPrimary && e.button === 0 && e.pointerType === 'mouse') steer.hold = true;
+      if (!e.isPrimary) steer.px = null;
+      return;
+    }
     if (e.isPrimary) {
       down = { x: e.clientX, y: e.clientY, t: performance.now() };
       multi = false;
@@ -1041,6 +1057,7 @@
     }
   });
   canvas.addEventListener('pointerup', (e) => {
+    if (steer.on) { if (e.button === 0) steer.hold = false; down = null; return; }
     if (!e.isPrimary || !down || multi || !map || !entered) { down = null; return; }
     const dx = e.clientX - down.x;
     const dy = e.clientY - down.y;
@@ -1051,6 +1068,7 @@
       toast('Aguarde a contagem ou use Limpar para trocar o ponto');
       return;
     }
+    if (throwMore(e.clientX, e.clientY)) return;
     if (view === 'globe') { planetClick(e.clientX, e.clientY); return; }
     if (!groundAt(e.clientX, e.clientY)) return;
     const s = map.pick(hit.x, hit.z);
@@ -1067,6 +1085,7 @@
 
   let hover = null;
   canvas.addEventListener('pointermove', (e) => {
+    if (steer.on) { steerPointer(e); return; }
     if (e.pointerType !== 'mouse') return;
     hover = { x: e.clientX, y: e.clientY, buttons: e.buttons };
   });
@@ -1076,6 +1095,117 @@
     if (map) map.setHover(-1);
     if (planet) planet.setHover(-9);
   });
+
+  // ------------------------------------------------------------ raio guiado e arremessos
+  const steer = { on: false, px: null, py: 0, hold: false, btn: false, shift: false, keys: new Set(), x: 0, z: 0, play: false };
+  const steerUI = { bar: $('steer'), fill: $('steerFill'), text: $('steerText'), force: $('steerForce'), stop: $('steerStop') };
+  const wp = new THREE.Vector3();
+  /** ponto do chão debaixo de (cx, cy), no mundo; null fora do mapa */
+  function pointAt(cx, cy) {
+    if (view !== 'globe') return groundAt(cx, cy) ? hit : null;
+    const d = planetDirAt(cx, cy);
+    if (!d) return null;
+    planet.worldPoint(d, wp);
+    return wp.y > 0 ? wp : null;
+  }
+  function steerPointer(e) {
+    if (!e.isPrimary) return;
+    steer.px = e.clientX;
+    // no toque, o raio fica um pouco acima do dedo para não sumir embaixo dele
+    steer.py = e.clientY - (e.pointerType === 'mouse' ? 0 : 54);
+  }
+  /** liga e desliga o controle: o botão esquerdo deixa de girar a câmera enquanto o raio está aceso */
+  function setSteer(on, play) {
+    if (steer.on === on && !on) return;
+    steer.on = on;
+    steer.play = !!play;
+    steer.hold = steer.btn = steer.shift = false;
+    steer.keys.clear();
+    if (!on) steer.px = null;
+    down = null;
+    controls.mouseButtons.LEFT = on ? null : THREE.MOUSE.ROTATE;
+    controls.mouseButtons.RIGHT = on ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN;
+    controls.touches.ONE = on ? null : THREE.TOUCH.ROTATE;
+    ui.body.classList.toggle('is-steering', on);
+    steerUI.bar.hidden = !on;
+    if (on) { hover = null; ui.tooltip.hidden = true; map.setHover(-1); if (planet) planet.setHover(-9); }
+  }
+  const STEER_KEYS = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0], w: [0, -1], s: [0, 1], a: [-1, 0], d: [1, 0] };
+  const steerKey = (k) => (k.length === 1 ? k.toLowerCase() : k);
+  function steerTake(dt, t) {
+    const S = take.fx.steer;
+    if (!S.active) { if (steer.on) { setSteer(false); syncUI(); } return; }
+    if (t < -0.9) return;
+    if (!steer.on) {
+      if (!S.replay) {
+        setSteer(true);
+        steer.x = take.origin.x; steer.z = take.origin.z;
+        steerUI.text.textContent = coarse ? 'Arraste o dedo para guiar o raio' : 'Mexa o mouse para guiar · segure o clique para força total';
+      } else if (take.paused) return;
+    }
+    if (take.paused) return;
+    if (steer.on) {
+      // teclado: anda na direção da tela
+      let kx = 0, kz = 0;
+      for (const k of steer.keys) { kx += STEER_KEYS[k][0]; kz += STEER_KEYS[k][1]; }
+      if (kx || kz) {
+        const a = Math.atan2(camera.position.x - controls.target.x, camera.position.z - controls.target.z), v = (13 * dt) / Math.hypot(kx, kz);
+        steer.x += (kx * Math.cos(a) + kz * Math.sin(a)) * v;
+        steer.z += (kz * Math.cos(a) - kx * Math.sin(a)) * v;
+        steer.px = null;
+      } else if (steer.px !== null) {
+        const p = pointAt(steer.px, steer.py);
+        if (p) { steer.x = p.x; steer.z = p.z; }
+      }
+      if (view !== 'globe') { steer.x = clamp(steer.x, map.minX, map.maxX); steer.z = clamp(steer.z, map.minZ, map.maxZ); }
+      S.aim(steer.x, steer.z);
+      S.press(steer.hold || steer.btn || steer.shift);
+      steerUI.fill.style.transform = `translateX(${((S.energy - 1) * 100).toFixed(1)}%)`;
+      steerUI.bar.classList.toggle('is-force', !!S.power);
+    }
+    // a câmera acompanha quando o raio chega perto da borda da tela
+    if (t > 0 && view !== 'globe' && !manual) {
+      fly.active = false;
+      const dx = S.pos.x - controls.target.x, dz = S.pos.z - controls.target.z, l = Math.hypot(dx, dz);
+      const free = camera.position.distanceTo(controls.target) * 0.16;
+      if (l > free) {
+        const m = ((l - free) / l) * (1 - Math.exp(-dt * 1.5));
+        controls.target.x += dx * m; controls.target.z += dz * m;
+        camera.position.x += dx * m; camera.position.z += dz * m;
+      }
+    }
+  }
+  steerUI.stop.addEventListener('click', () => { if (take && take.fx.steer) take.fx.steer.stop(); });
+  steerUI.force.addEventListener('pointerdown', (e) => { steer.btn = true; steerUI.force.setPointerCapture(e.pointerId); });
+  for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) steerUI.force.addEventListener(n, () => { steer.btn = false; });
+  window.addEventListener('blur', () => { steer.hold = steer.btn = steer.shift = false; steer.keys.clear(); });
+  window.addEventListener('pointerup', (e) => { if (e.button === 0) steer.hold = false; });
+  window.addEventListener('keyup', (e) => { steer.keys.delete(steerKey(e.key)); if (e.key === 'Shift') steer.shift = false; });
+
+  /** durante um arremesso, cada clique joga mais um astro (o que estiver escolhido na lista) */
+  function throwMore(cx, cy) {
+    if (!take || !take.fx.throwAt || phase !== 'running' || take.paused) return false;
+    const p = pointAt(cx, cy);
+    if (!p) return true;
+    if (view !== 'globe' && !nearMap(p.x, p.z)) return true;
+    const sel = B.EFFECTS.find((f) => f.id === settings.fx);
+    if (take.fx.throwAt(p.x, p.z, sel && sel.sky ? sel.id : take.def.id)) {
+      if (view !== 'globe') map.water.poke(p.x, p.z);
+      audio.uiBlip('select');
+      // a câmera recua para caber tudo o que já foi jogado
+      const k = sel && sel.sky ? sel : take.def, A = take.aim, d = Math.hypot(p.x - A.x, p.z - A.z);
+      A.x += (p.x - A.x) * 0.4; A.z += (p.z - A.z) * 0.4;
+      A.y = Math.max(A.y, take.origin.y + (k.aimY || 3));
+      take.r0 = Math.max(take.r0, takeRadius() * (k.frameK || 2) + d * 0.55);
+      controls.maxDistance = Math.max(controls.maxDistance, take.r0 * 1.8);
+      if (!manual) {
+        sph.setFromVector3(tmpV.copy(camera.position).sub(controls.target));
+        flyTo(A, Math.max(sph.radius, take.r0), clamp(sph.phi, 0.6, 1.15), null, 1.1);
+      }
+    } else toast(take.fx.replay ? 'Esta é a repetição: rode uma tomada nova para jogar mais' : 'Limite de astros desta tomada. Espere cair ou rode outra', 2200);
+    return true;
+  }
+
   let lastHoverState = -2;
   const lastStir = new THREE.Vector3(1e6, 0, 0);
   function updateHover() {
@@ -1546,6 +1676,13 @@
       return;
     }
     const onControl = tgt && (tgt.tagName === 'BUTTON' || tgt.tagName === 'INPUT');
+    if (steer.on) {
+      const k = steerKey(e.key);
+      if (STEER_KEYS[k]) { e.preventDefault(); steer.keys.add(k); return; }
+      if (e.key === 'Shift') { steer.shift = true; return; }
+      if (e.key === 'Escape') { take.fx.steer.stop(); return; }
+      if (e.key === ' ' && tgt !== steerUI.stop) { e.preventDefault(); togglePause(); return; }
+    }
     switch (e.key) {
       case ' ':
         if (onControl) return;
@@ -1729,7 +1866,7 @@
     wcam.d = camera.position.distanceTo(controls.target);
     wcam.px = gfx.ih / (2 * Math.tan((camera.fov * Math.PI) / 360));
     gfx.render({
-      view, dt: frozen ? 0 : dt, dtRaw, react, turning: view === 'globe' && planet && planet.settled < 1, ocean: map.sea,
+      view, dt: frozen ? 0 : dt, dtRaw, react, turning: view === 'globe' && planet && planet.settled < 1, ocean: map.sea, speed: take && take.t >= 0 ? settings.speed : 1,
       water: view === 'globe' ? (planet.waterReady() ? planet.water : null) : map.water, wdt: frozen ? 0 : dt * (take && take.t >= 0 ? settings.speed : 1),
       wx: view === 'globe' ? 0 : controls.target.x, wz: view === 'globe' ? 0 : controls.target.z, wcam,
     });
@@ -1771,7 +1908,7 @@
     for (const def of B.EFFECTS) {
       const root = new THREE.Group();
       scene.add(root);
-      const fx = def.build({ root, origin: o, H: map.H, q: 0.15, reduced: false, r: U.rng(1), tex, stage, camera, audio, bus: null });
+      const fx = def.build({ root, origin: o, H: map.H, q: 0.15, reduced: false, r: U.rng(1), tex, stage, camera, audio, bus: null, warm: true });
       fx.update(0.3);
       // desenha até o que ainda estaria escondido: a placa só prepara o que passa por ela
       root.traverse((m) => { m.visible = true; m.frustumCulled = false; });
@@ -1824,8 +1961,14 @@
     applyTime();
     scene.add(B.makeSky(sceneU));
     const index = new B.WorldIndex(window.MUNDO_GEO, window.BRASIL_GEO, 4096);
-    map = new B.WorldMap(index, window.BRASIL_GEO, sceneU, { labelRes: isMobile ? 1024 : 2048, starCount: isMobile ? 800 : 1400, cell: isMobile ? 0.42 : 0.27, near: isMobile ? 42 : strongGPU ? 84 : 60, debris: isMobile ? 2200 : 9000, gfx });
+    map = new B.WorldMap(index, window.BRASIL_GEO, sceneU, { labelRes: isMobile ? 1024 : strongGPU ? 4096 : 2048, starCount: isMobile ? 800 : 1400, cell: isMobile ? 0.42 : 0.27, near: isMobile ? 42 : strongGPU ? 84 : 60, debris: isMobile ? 2200 : 9000, gfx });
     gfx.light.addWorld('map', map.heightU);
+    gfx.smoke.register('map', `
+      uniform sampler2D uHeight; uniform vec4 uMaskRect; uniform float uCell;
+      float groundY(vec2 xz) {
+        ivec2 c = ivec2(floor((xz - uMaskRect.xy) / uCell)), n = textureSize(uHeight, 0);
+        return c.x < 0 || c.y < 0 || c.x >= n.x || c.y >= n.y ? 0.0 : max(texelFetch(uHeight, c, 0).r, 0.0);
+      }`, map.heightU);
     gfx.onScale = (ih) => { map.starU.uPR.value = ih / Math.max(1, window.innerHeight); };
     map.beam.mesh.layers.set(1);
     scene.add(map.group);
@@ -1834,6 +1977,11 @@
       await nextFrame();
       planet = new B.VoxelPlanet(index, sceneU, isMobile ? { R: 60, n: 136, debris: 2200, gfx, sea: map.sea } : { R: 70, n: 256, debris: 9000, gfx, sea: map.sea });
       gfx.light.addWorld('globe', planet.pu);
+      gfx.smoke.register('globe', B.RT_PLANET_GLSL + `
+        float groundY(vec2 xz) {
+          vec3 p = vec3(xz.x, sqrt(max(uR * uR - dot(xz, xz), 1.0)), xz.y);
+          return p.y + max(hDir(uInvRot * (p / uR)), 0.0);
+        }`, planet.pu);
       scene.add(planet.root);
     } else {
       document.querySelector('.viewswitch').hidden = true;

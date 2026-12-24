@@ -174,7 +174,7 @@
       float gate = topGate(vWorld);
       float cl = cloudCover(normalize(uInvRot * (up + uKeyDir * 0.03)));
       float ndl = max(dot(nn, uKeyDir), 0.0);
-      float sh = 1.0 - cl * 0.6 * (1.0 - uNear * 0.6);
+      float sh = (1.0 - cl * 0.6 * (1.0 - uNear * 0.6)) * bodySh(vWorld);
     #if RT > 0
       vec4 gi = giAt(n, distance(vWorld, cameraPosition));
       sh *= gi.a;
@@ -317,8 +317,17 @@
         shelf += step(-50.0, hDir(d + dd * 0.012)) + step(-50.0, hDir(d + dd * 0.026)) * 0.7 + step(-50.0, hDir(d + dd * 0.045)) * 0.45;
       }
       shelf = clamp(shelf / 7.5, 0.0, 1.0);
-      float mud = onLand ? 0.72 + 0.25 * smoothstep(0.1, 1.5, sm.a * sk) : 0.0;
-      if (onLand && length(vWorld) < uR + 0.5) mud *= 0.3;
+      // quanto desta água corre sobre a terra: muda aos poucos na beirada, sem recortar os blocos
+      float lf = onLand ? 1.0 : 0.0;
+      if (sk > 0.0) {
+        float sum = 0.0;
+        for (int i = 0; i < 6; i++) {
+          float an = float(i) * 1.0472 + js, q = 0.30 + 0.75 * fract(js * 7.3 + float(i) * 0.618);
+          sum += smoothstep(0.08, 0.45, textureLod(uSimL, (sxz + vec2(cos(an), sin(an)) * q - uSimW.xy) * uSimW.z, 0.0).b);
+        }
+        lf = mix(lf, sum / 6.0, (onLand ? smoothstep(0.12, 0.5, sm.g) : 1.0) * sk);
+      }
+      float mud = lf * (0.72 + 0.25 * smoothstep(0.1, 1.5, sm.a * sk)) * mix(0.3, 1.0, smoothstep(uR + 0.3, uR + 0.7, length(vWorld)));
       mud *= mix(1.0, 0.25, smoothstep(0.5, 2.0, sm.g * sk));
       vec4 sl = seaSlope(vWorld.xz) * gate * mix(1.0, clamp(sm.g * 0.8, 0.2, 1.0), sk);
       sl.w += 0.035 * mud * mud;
@@ -341,7 +350,7 @@
       if (dot(n, V) < 0.02) n = normalize(n + V * (0.04 - dot(n, V)));
 
       float cl = cloudCover(normalize(uInvRot * (up + uKeyDir * 0.03)));
-      float sh = 1.0 - cl * 0.6 * (1.0 - uNear * 0.6);
+      float sh = (1.0 - cl * 0.6 * (1.0 - uNear * 0.6)) * bodySh(vWorld);
       vec3 skyW = uAmbient * (0.08 + 0.92 * day) * uDim;
       vec3 sunW = uKeyCol * max(dot(up, uKeyDir), 0.0) * uDim;
     #if RT > 0
@@ -355,7 +364,7 @@
       vec3 fire = diff * 0.2;
     #endif
       float depth = mix(5.0, 0.12, pow(shelf, 0.7));
-      if (sk > 0.0) depth = onLand ? sm.g : depth * mix(1.0, clamp(sm.g / max(sm.g - sm.r, 0.3), 0.0, 1.5), sk);
+      if (sk > 0.0) depth = onLand ? sm.g : depth * mix(1.0, clamp(sm.g / max(sm.g - sm.r, 0.3), 0.0, 1.5), sk) + max(sm.r, 0.0) * sk;
       vec3 ext = mix(vec3(1.25, 0.30, 0.20) * 1.5, vec3(1.9, 2.3, 3.0), mud);
       vec3 sand = mix(vec3(0.32, 0.26, 0.17), vec3(0.09, 0.115, 0.07), smoothstep(0.42, 0.62, N3(vLocal * 0.16).g));
       vec3 scat = mix(vec3(0.0035, 0.019, 0.042), vec3(0.010, 0.060, 0.066), clamp(shelf * 0.8 + uSea * 0.08, 0.0, 1.0)) * (0.8 + 0.5 * N3(vLocal * 0.02).g);
@@ -396,8 +405,8 @@
       float sf = pow(sm.b, 1.25) * sk;
       float lace = N3(vWorld * 0.27).r * 0.5 + N3(vWorld * 0.60 + uTime * 0.02).b * 0.38 + tex * 0.12;
       sf = smoothstep(1.02 - sf * 0.84, 1.34 - sf * 0.74, lace + 0.24 * sf) * (0.35 + 0.6 * sf);
-      float surf = onLand ? 0.0 : smoothstep(0.62, 1.0, shelf + 0.05 * sin(uTime * 0.55 + tex * 14.0)) * smoothstep(0.50, 0.68, tex) * mix(0.7, 0.4, sk) * uNear;
-      foam = clamp(foam * (onLand ? 0.0 : 1.0) + surf + sf, 0.0, 1.0);
+      float surf = (1.0 - lf) * smoothstep(0.62, 1.0, shelf + 0.05 * sin(uTime * 0.55 + tex * 14.0)) * smoothstep(0.50, 0.68, tex) * mix(0.7, 0.4, sk) * uNear;
+      foam = clamp(foam * (1.0 - lf) + surf + sf, 0.0, 1.0);
       col = mix(col, vec3(0.70, 0.76, 0.78) * (skyW + uKeyCol * uDim * day * (0.18 + 0.82 * max(dot(n, uKeyDir), 0.0)) * sh + fire) * (0.55 + 0.62 * lace) * mix(vec3(1.0), vec3(0.80, 0.68, 0.52), mud * 0.7), foam * 0.85);
       col += groundFx(vWorld.xz) * (0.05 + 0.35 * F + 0.18 * shelf + 0.3 * foam) * gate;
       col += markerFx(vWorld.xz) * gate;
@@ -682,15 +691,56 @@
         m.setPosition(Y.x * floor, Y.y * floor, Y.z * floor);
         this.land.setMatrixAt(k, m);
       }
-      this.land.instanceMatrix.needsUpdate = true;
-      const hd = this.heightTex.image.data;
+      const hd = this.heightTex.image.data, ad = this.albTex.image.data;
       for (let t = 0; t < n; t++) {
         const k = list ? list[t] : t;
         hd[this.keys[k]] = v.top[k];
-        this.albTex.image.data[this.keys[k] * 4 + 3] = Math.min(255, v.scorch[k] * 255);
+        ad[this.keys[k] * 4 + 3] = Math.min(255, v.scorch[k] * 255);
       }
-      this.heightTex.needsUpdate = true;
-      this.albTex.needsUpdate = true;
+      this._upload(list);
+    }
+
+    /** manda para a placa só as fileiras e o retângulo que mudaram (o raio cava várias vezes por segundo) */
+    _upload(list) {
+      const N = this.N, v = this.vox, im = this.land.instanceMatrix, sa = v.scorchAttr;
+      const span = (a, b) => { im.addUpdateRange(a * 16, (b - a + 1) * 16); sa.addUpdateRange(a, b - a + 1); };
+      im.needsUpdate = sa.needsUpdate = true;
+      if (!list || list.length > v.cells * 0.3 || im.updateRanges.length > 300) {
+        im.clearUpdateRanges(); sa.clearUpdateRanges();
+        span(0, v.cells - 1);
+        this.heightTex.needsUpdate = this.albTex.needsUpdate = true;
+        return;
+      }
+      if (!list.length) return;
+      const ids = Int32Array.from(list).sort();
+      let a = ids[0], b = a;
+      for (const k of ids) { if (k - b > N * 2) { span(a, b); a = k; } b = k; }
+      span(a, b);
+      const box = [];
+      for (const k of ids) {
+        const key = this.keys[k], x = key % N, y = (key / N) | 0, f = (y / N) | 0, q = box[f];
+        if (!q) box[f] = [x, y, x, y];
+        else { if (x < q[0]) q[0] = x; if (y < q[1]) q[1] = y; if (x > q[2]) q[2] = x; if (y > q[3]) q[3] = y; }
+      }
+      for (const q of box) if (q) { this._send(this.heightTex, q); this._send(this.albTex, q); }
+    }
+    _send(t, [x0, y0, x1, y1]) {
+      const R = this.gfx.r, gl = R.getContext(), P = R.properties.get(t);
+      if (!P.__webglTexture || P.__version !== t.version) { t.needsUpdate = true; return; }
+      const fl = t.type === THREE.FloatType;
+      R.state.activeTexture(gl.TEXTURE0);
+      R.state.bindTexture(gl.TEXTURE_2D, P.__webglTexture);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      gl.pixelStorei(gl.UNPACK_ROW_LENGTH, t.image.width);
+      gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, x0);
+      gl.pixelStorei(gl.UNPACK_SKIP_ROWS, y0);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, x0, y0, x1 - x0 + 1, y1 - y0 + 1, fl ? gl.RED : gl.RGBA, fl ? gl.FLOAT : gl.UNSIGNED_BYTE, t.image.data);
+      gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
+      gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 0);
+      gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0);
+      R.state.unbindTexture();
     }
 
     _buildOcean() {
@@ -868,11 +918,13 @@
       for (const m of [this.land, this.ocean, ...this.patch]) { Object.assign(m.material.defines, d); m.material.needsUpdate = true; }
     }
 
-    /** altura original do chão no topo (antes das crateras) */
-    baseAt() {
+    /** altura original do chão em (x, z) do mundo, antes das crateras (sem nada: no topo) */
+    baseAt(x = 0, z = 0) {
+      const R = this.R, q = x * x + z * z;
       this._qi.copy(this.group.quaternion).invert();
-      const k = this.vox.index[this.cellOf(this._d.set(0, 1, 0).applyQuaternion(this._qi))];
-      return this.R + (k >= 0 ? this.vox.base[k] : 0);
+      const k = this.vox.index[this.cellOf(this._d.set(x, Math.sqrt(Math.max(0, R * R - q)), z).normalize().applyQuaternion(this._qi))];
+      const r = R + (k >= 0 ? this.vox.base[k] : 0);
+      return Math.sqrt(Math.max(0, r * r - q));
     }
 
     // ------------------------------------------------------------ crateras e blocos voadores
@@ -884,6 +936,30 @@
       this._qi.copy(this.group.quaternion).invert();
       const c = new THREE.Vector3(x, Math.sqrt(Math.max(0, R * R - x * x - z * z)), z).normalize().applyQuaternion(this._qi);
       return this.blastDir(c, k, t0, rng, opts);
+    }
+
+    /** colunas perto da direção c: a esfera é dividida em quadras de 16 x 16 para não olhar todas */
+    _near(c, ang) {
+      const v = this.vox, N = this.N;
+      if (!this._quads) {
+        const m = new Map();
+        for (let id = 0; id < v.cells; id++) {
+          const key = this.keys[id], i = key % N, j = (key / N) | 0;
+          const q = (j >> 4) * 4096 + (i >> 4);
+          let b = m.get(q);
+          if (!b) m.set(q, (b = { ids: [], x: 0, y: 0, z: 0, a: 0 }));
+          b.ids.push(id); b.x += v.dirs[id * 3]; b.y += v.dirs[id * 3 + 1]; b.z += v.dirs[id * 3 + 2];
+        }
+        this._quads = [...m.values()];
+        for (const b of this._quads) {
+          const l = Math.hypot(b.x, b.y, b.z) || 1;
+          b.x /= l; b.y /= l; b.z /= l;
+          for (const id of b.ids) b.a = Math.max(b.a, Math.acos(Math.min(1, b.x * v.dirs[id * 3] + b.y * v.dirs[id * 3 + 1] + b.z * v.dirs[id * 3 + 2])));
+        }
+      }
+      const out = [];
+      for (const b of this._quads) if (Math.acos(Math.max(-1, Math.min(1, b.x * c.x + b.y * c.y + b.z * c.z))) <= b.a + ang) for (const id of b.ids) out.push(id);
+      return out;
     }
 
     /** a mesma cratera, pela direção local c (usado também para refazer as salvas) */
@@ -905,7 +981,7 @@
       const spread = opts.spread || 2.5;
       const onLand = v.index[this.cellOf(c)] >= 0;
       let depth = 0;
-      for (let id = 0; id < v.cells; id++) {
+      for (const id of this._near(c, ang * 1.4)) {
         const dx = v.dirs[id * 3], dy = v.dirs[id * 3 + 1], dz = v.dirs[id * 3 + 2];
         const dot = dx * c.x + dy * c.y + dz * c.z;
         if (dot < cosMax) continue;
@@ -960,7 +1036,7 @@
       if (opts.instant) {
         const ids = [];
         for (const a of aff) { v.top[a.id] = a.to; v.scorch[a.id] = Math.max(v.scorch[a.id], a.scorch); ids.push(a.id); }
-        if (ids.length) { this._writeColumns(ids); v.scorchAttr.needsUpdate = true; }
+        if (ids.length) this._writeColumns(ids);
       } else {
         this.debris.add(batch, rng);
         if (aff.length) v.blasts.push({ t0, aff, dur: opts.dur || (pull ? spread + 1 : 0.45) });
@@ -985,10 +1061,7 @@
         }
         if (e >= 1) bl.done = true;
       }
-      if (changed) {
-        this._writeColumns(changed);
-        v.scorchAttr.needsUpdate = true;
-      }
+      if (changed) this._writeColumns(changed);
       this.debris.update(t, (px, pz) => this.groundAt(px, pz), this);
     }
 
@@ -1000,7 +1073,6 @@
         // termina a cratera na forma final
         for (const a of bl.aff) { v.top[a.id] = a.to; v.scorch[a.id] = Math.max(v.scorch[a.id], a.scorch); }
         this._writeColumns(bl.aff.map((a) => a.id));
-        v.scorchAttr.needsUpdate = true;
         bl.done = true;
       }
     }
@@ -1013,7 +1085,6 @@
       v.top.set(v.base);
       if (this.water) this.water.reset();
       v.scorch.fill(0);
-      v.scorchAttr.needsUpdate = true;
       this._writeColumns(null);
     }
 

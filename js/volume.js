@@ -1,6 +1,7 @@
 /* Fogo e fumaça volumétricos. A nuvem é um campo 3D procedural (capa em anel que rola, coluna e
    saia de poeira) deformado por ruído em várias escalas, com luz que se espalha várias vezes
    lá dentro. O mesmo campo faz a sombra no chão e aparece no reflexo da água.
+   Nas qualidades média para cima a nuvem vira fluido (smoke.js) e este campo é a fonte dela.
    A forma é artística: nada aqui calcula energia, alcance ou danos. */
 (function () {
   'use strict';
@@ -8,7 +9,7 @@
   if (!window.THREE) return;
   const THREE = window.THREE;
 
-  B.FIELD_GLSL = /* glsl */ `
+  B.FIELD_GLSL = B.GRID_GLSL + /* glsl */ `
     uniform float uVolOn;
     uniform vec3 uO;
     uniform vec4 uCap;      // altura do centro, raio do anel, raio do tubo, achatamento
@@ -31,6 +32,11 @@
     uniform vec3 uFireC;
     uniform vec3 uSeed;
 
+  #ifdef VOL_SHAPE
+    const float uSheet = 1.0;   // na fonte do fluido a poeira cobre também o centro
+  #else
+    const float uSheet = 0.0;
+  #endif
     float smin(float a, float b, float k) {
       float h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
       return mix(b, a, h) - k * h * (1.0 - h);
@@ -52,7 +58,7 @@
         float lump = 0.92 + 0.34 * sin(p.x * 1.7 + uSeed.x * 9.0) * sin(p.z * 2.1 + uSeed.y * 9.0) + 0.16 * sin((p.x - p.z) * 3.9 + uSeed.z * 9.0);
         float hs = uSkirt.y * uSkirt.w * lump;
         float roll = length(vec2(r - (uSkirt.x - hs * 0.55), p.y - hs * 0.40)) - hs * 0.92;
-        float sheet = max(p.y - hs * 0.50 * smoothstep(0.15, 0.9, u), r - uSkirt.x);
+        float sheet = max(p.y - hs * 0.50 * max(smoothstep(0.15, 0.9, u), 0.42 * uSheet), r - uSkirt.x);
         c = smin(roll, sheet, hs * 0.5 + 0.02);
       }
       w = vec3(1.0 / (1.0 + max(a, 0.0) * 6.0), 1.0 / (1.0 + max(b, 0.0) * 6.0), 1.0 / (1.0 + max(c, 0.0) * 6.0));
@@ -114,6 +120,7 @@
       float heat = dot(w, uHeatA) * max(2.75 - 3.75 * bump + 0.50 * clamp(e / max(amp, 1e-3), 0.0, 1.0), 0.0);
       return vec4(dens * dens * (3.0 - 2.0 * dens), max(heat, 0.0), w.z, 0.0);
     }
+  #ifndef VOL_SHAPE
     bool volHit(vec3 ro, vec3 rd, out float t0, out float t1) {
       vec3 oc = ro - uO - uBound.xyz;
       float b = dot(oc, rd);
@@ -128,6 +135,12 @@
     // quanto da luz atravessa a nuvem entre P e o sol (a sombra real da fumaça)
     float volTrans(vec3 P, vec3 dir, float jit, int n) {
       float a, b;
+      if (uGridOn > 0.5) {
+        if (!gridHit(P, dir, a, b)) return 1.0;
+        float dg = (b - a) / float(n + 6), og = 0.0;
+        for (int i = 0; i < n + 6; i++) og += max(gridAt(P + dir * (a + (float(i) + jit) * dg)).r - 0.10, 0.0);
+        return exp(-og * dg * uDens * 0.72);
+      }
       if (!volHit(P, dir, a, b)) return 1.0;
       float dt = (b - a) / float(n);
       float od = 0.0;
@@ -195,6 +208,8 @@
       }
       return vec4(min(acc, vec3(40.0)), 1.0 - T);
     }
+  ` + B.GRID_MARCH_GLSL + `
+  #endif
   `;
 
   const VOL_FRAG = () => B.SCENE_GLSL + B.FIELD_GLSL + /* glsl */ `
@@ -209,7 +224,8 @@
       float tScene = z >= 1.0 ? 1e6 : length(v.xyz);
       vec4 f = uProjInv * vec4(vUv * 2.0 - 1.0, 1.0, 1.0);
       vec3 rd = normalize(mat3(uCamWorld) * (f.xyz / f.w));
-      vec4 c = marchVolume(uCamWorld[3].xyz, rd, tScene, ignT(gl_FragCoord.xy), STEPS, LSTEPS);
+      vec4 c = uGridOn > 0.5 ? marchGrid(uCamWorld[3].xyz, rd, tScene, ignT(gl_FragCoord.xy), STEPS, GDETAIL)
+        : marchVolume(uCamWorld[3].xyz, rd, tScene, ignT(gl_FragCoord.xy), STEPS, LSTEPS);
       if (c.a < 0.004) discard;
       gl_FragColor = c;
     }
@@ -229,7 +245,7 @@
       if (uSpace < 0.5 && P.y > 0.6) return;
       vec3 up = uSpace > 0.5 ? normalize(P) : vec3(0.0, 1.0, 0.0);
       vec3 rd = reflect(normalize(P - uCamWorld[3].xyz), up);
-      gl_FragColor = marchVolume(P, rd, 1e5, ignT(gl_FragCoord.xy), RSTEPS, 2);
+      gl_FragColor = uGridOn > 0.5 ? marchGridLite(P, rd, 1e5, ignT(gl_FragCoord.xy), RSTEPS) : marchVolume(P, rd, 1e5, ignT(gl_FragCoord.xy), RSTEPS, 2);
     }
   `;
 
@@ -259,6 +275,9 @@
       this.fireP = new THREE.Vector3();
       this.fireC = new THREE.Vector3();
       this.seed = new THREE.Vector3(o.rng(), o.rng(), o.rng());
+      this.fluid = !!o.fluid;   // vira fluido quando a qualidade permite (veja smoke.js)
+      this.guide = 1;           // quanto a forma ainda manda na corrente (0 = solta)
+      this.fade = 0;            // 0–1: quão depressa se desfaz
       active.add(this);
     }
     hide() { this.visible = false; }
@@ -273,15 +292,24 @@
   const VU = (B.volU = {
     uVolOn: { value: 0 }, uO: v3(), uCap: v4(), uStem: v4(), uSkirt: v4(), uGrow: { value: 1 }, uMove: v3(), uTwist: v4(), uDrift: v3(), uIris: { value: 0 },
     uShape: v4(), uDens: { value: 1 }, uHeatA: v3(), uCore: v3(), uMid: v3(), uAlb: v3(), uDust: v3(), uBound: v4(), uFireP: v3(), uFireC: v3(), uSeed: v3(),
+    uGridOn: { value: 0 }, uGMin: v3(), uGh: { value: 1 }, uG: v4(), uGD: { value: null }, uGL: { value: null }, uGA: { value: null }, uGB: { value: null },
+    uGV: { value: null }, uGO: { value: null }, uPhase: v4(), uShiftA: v3(), uShiftB: v3(),
   });
   /** volumes visíveis, do maior para o menor */
   B.activeVolumes = () => [...active].filter((v) => v.visible).sort((a, b) => b.cap.z - a.cap.z);
   B.setVolume = (v) => {
     const u = VU;
-    u.uVolOn.value = v ? 1 : 0;
+    u.uVolOn.value = v && !v.grid ? 1 : 0;
+    u.uGridOn.value = v && v.grid ? 1 : 0;
     if (!v) return;
     u.uO.value.copy(v.origin);
     u.uCap.value.copy(v.cap);
+    if (v.grid) {
+      u.uShape.value.copy(v.shape); u.uDens.value = v.dens; u.uIris.value = v.iris;
+      u.uCore.value.copy(v.core); u.uMid.value.copy(v.mid); u.uAlb.value.copy(v.albedo); u.uDust.value.copy(v.dust);
+      u.uFireP.value.copy(v.fireP); u.uFireC.value.copy(v.fireC); u.uSeed.value.copy(v.seed);
+      return;
+    }
     u.uStem.value.copy(v.stem);
     u.uSkirt.value.copy(v.skirt);
     u.uMove.value.copy(v.move);
@@ -307,7 +335,7 @@
     u.uBound.value.set(v.drift.x * 0.6, cy, v.drift.y * 0.6, Math.sqrt(wide * wide + cy * cy) + Math.hypot(v.drift.x, v.drift.y) * 0.75);
   };
   B.volumeMaterial = (sceneU, extra, steps, lsteps) => B.pass(VOL_FRAG(), Object.assign({}, sceneU, VU, extra), {
-    defines: { STEPS: steps, LSTEPS: lsteps }, transparent: true, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
+    defines: { STEPS: steps, LSTEPS: lsteps, GDETAIL: 1 }, transparent: true, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
     blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
   });
   B.volumeReflMaterial = (sceneU, extra, steps) => B.pass(REFL_FRAG(), Object.assign({}, sceneU, VU, extra), { defines: { RSTEPS: steps } });

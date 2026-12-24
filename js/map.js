@@ -35,7 +35,22 @@
     uniform vec2 uFog;
     uniform float uLines;
     uniform float uMarkSea;
+    uniform vec4 uBody[3];
     ${B.ENV_GLSL}
+
+    // sombra dos astros que estão caindo: a conta é exata, com a borda mais macia quanto mais alto
+    float bodySh(vec3 p) {
+      float s = 1.0;
+      for (int i = 0; i < 3; i++) {
+        if (uBody[i].w < 0.01) continue;
+        vec3 o = uBody[i].xyz - p;
+        float t = dot(o, uKeyDir);
+        if (t <= 0.0) continue;
+        float d = sqrt(max(dot(o, o) - t * t, 0.0)), k = 0.04 + t * 0.045;
+        s *= smoothstep(uBody[i].w - k, uBody[i].w + k, d);
+      }
+      return s;
+    }
 
     void sceneLights(vec3 p, vec3 n, vec3 V, float shine, out vec3 diff, out vec3 spec) {
       diff = vec3(0.0);
@@ -284,13 +299,13 @@
       float sh = 0.0;
       if (ndl > 0.0) {
         vec2 j = vec2(ignT(gl_FragCoord.xy), ignT(gl_FragCoord.yx + 31.7));
-        sh = gi.a * (uKeyCol.r + uKeyCol.g > 0.02 ? shadowRay(vWorld + n * 0.014, sunJit(j, 0.022), 60.0, SHADOW_STEPS) : 0.0);
+        sh = gi.a * (uKeyCol.r + uKeyCol.g > 0.02 ? shadowRay(vWorld + n * 0.014, sunJit(j, 0.022), 60.0, SHADOW_STEPS) : 0.0) * bodySh(vWorld);
       }
       col = base * (gi.rgb * ao + uKeyCol * ndl * sh * uDim);
     #else
       vec3 diff;
       sceneLights(vWorld, nn, V, 40.0, diff, spec);
-      float sh = ndl > 0.0 ? cheapShadow(vWorld, n) : 0.0;
+      float sh = ndl > 0.0 ? cheapShadow(vWorld, n) * bodySh(vWorld) : 0.0;
       ao *= top > 0.5 ? cheapOcc(vWorld + n * uCell * 0.5) : 0.45 + 0.55 * smoothstep(0.0, uCell * 3.0, vWorld.y - max(hAt(vWorld.xz + n.xz * uCell * 0.5), 0.0));
       col = base * ((uAmbient * (0.62 + 0.38 * nn.y) * ao + uKeyCol * ndl * sh) * uDim + diff * 0.2 * (0.35 + 0.65 * ao));
     #endif
@@ -325,8 +340,10 @@
         col = mix(col, line, bState * 0.55 * (1.0 - 0.8 * vScorch) * uLines);
         vec2 luv = vec2((vWorld.x - uLabelRect.x) / uLabelRect.z, 1.0 - (vWorld.z - uLabelRect.y) / uLabelRect.w);
         vec2 lq = min(luv, 1.0 - luv);
-        float lab = (min(lq.x, lq.y) > 0.0 ? textureLod(uLabels, luv, clamp(log2(px * uCell / uLabelRect.z * float(textureSize(uLabels, 0).x)), 0.0, 8.0)).r : 0.0);
-        lab = max(lab, texture2D(uNames, (vWorld.xz - uMaskRect.xy) / uMaskRect.zw).r * mix(0.30, 1.0, smoothstep(0.03, 0.11, px))) * smoothstep(0.55, 0.05, vScorch) * uLines;
+        // filtro anisotrópico com a derivada certa: a letra vista de lado não fica dentada
+        vec2 gx = dFdx(vWorld.xz), gy = dFdy(vWorld.xz), lk = vec2(1.0, -1.0) / uLabelRect.zw;
+        float lab = min(lq.x, lq.y) > 0.0 ? textureGrad(uLabels, luv, gx * lk, gy * lk).r : 0.0;
+        lab = max(lab, textureGrad(uNames, (vWorld.xz - uMaskRect.xy) / uMaskRect.zw, gx / uMaskRect.zw, gy / uMaskRect.zw).r * mix(0.30, 1.0, smoothstep(0.03, 0.11, px))) * smoothstep(0.55, 0.05, vScorch) * uLines;
         col = mix(col, mix(vec3(0.95, 0.93, 0.86) * (0.16 + 0.75 * lum), uRim * 0.55, uNight), lab * 0.5 * (0.4 + 0.6 * uDim));
         // luzes de cidade à noite
         if (uNight > 0.01) {
@@ -479,12 +496,12 @@
     #if RT > 0
       vec4 gi = giAt(vec3(0.0, 1.0, 0.0), fd);
       vec2 j = vec2(ignT(gl_FragCoord.xy), ignT(gl_FragCoord.yx + 31.7));
-      float sh = gi.a * shadowRay(vec3(vWorld.x, ry + 0.01, vWorld.z), sunJit(j, 0.022), 60.0, SHADOW_STEPS);
+      float sh = gi.a * shadowRay(vec3(vWorld.x, ry + 0.01, vWorld.z), sunJit(j, 0.022), 60.0, SHADOW_STEPS) * bodySh(vWorld);
       vec3 fire = max(gi.rgb - uAmbient * uDim, 0.0);
     #else
       vec3 diff; vec3 sp0;
       sceneLights(vWorld, n, V, 60.0, diff, sp0);
-      float sh = cheapShadow(vWorld, vec3(0.0, 1.0, 0.0));
+      float sh = cheapShadow(vWorld, vec3(0.0, 1.0, 0.0)) * bodySh(vWorld);
       vec3 fire = diff * 0.2;
     #endif
       vec3 sunW = uKeyCol * max(uKeyDir.y, 0.05) * uDim;
@@ -676,6 +693,7 @@
       uFog: { value: new THREE.Vector2(75, 190) },
       uLines: { value: 1 },
       uMarkSea: { value: 1 },
+      uBody: { value: [0, 1, 2].map(() => new THREE.Vector4()) },
     };
     Object.assign(u, B.envUniforms());
     B.sceneU = u; // partículas e peças leem o sol e o céu daqui
@@ -708,7 +726,10 @@
       h.x = x; h.z = z; h.r = r; h.s = Math.max(0, s);
       h.col.copy(color);
     }
+    /** sombra redonda no chão (astro caindo): i de 0 a 2 */
+    body(i, pos, r) { this.u.uBody.value[i].set(pos.x, pos.y, pos.z, Math.max(0, r)); }
     reset() {
+      for (const b of this.u.uBody.value) b.w = 0;
       for (const l of this.lights) l.col.set(0, 0, 0);
       for (const w of this.waves) w.s = 0;
       this.heat.s = 0;
@@ -814,7 +835,8 @@
       }
       const t = new THREE.CanvasTexture(c);
       t.colorSpace = THREE.NoColorSpace;
-      t.anisotropy = 4;
+      t.format = THREE.RedFormat;
+      t.anisotropy = 8;
       return t;
     }
 
@@ -867,6 +889,7 @@
       const t = new THREE.CanvasTexture(c);
       t.colorSpace = THREE.NoColorSpace;
       t.flipY = false;
+      t.format = THREE.RedFormat;
       t.anisotropy = 8;
       return t;
     }

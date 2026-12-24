@@ -455,6 +455,7 @@
       this.mVol = B.volumeMaterial(sceneU, { uDepth: c.uDepth, uProjInv: c.uProjInv, uCamWorld: c.uCamWorld }, 64, 5);
       this.mRefl = B.volumeReflMaterial(sceneU, { uDepth: c.uDepth, uProjInv: c.uProjInv, uCamWorld: c.uCamWorld }, 26);
       this.light = new B.Lighting(this.r, sceneU, c);
+      this.smoke = new B.Smoke(this.r, sceneU);
     }
 
     /** qualidade: rt 0–2, vol 0–3 */
@@ -464,8 +465,10 @@
       if (this.mVol && (this.mVol.defines.STEPS !== v[0])) {
         this.mVol.defines.STEPS = v[0];
         this.mVol.defines.LSTEPS = v[1];
+        this.mVol.defines.GDETAIL = this.o.vol >= 3 ? 2 : 1;
         this.mVol.needsUpdate = true;
       }
+      if (this.smoke) this.smoke.setQuality(this.o.vol);
       this.volScale = v[2];
       if (this.light && this.o.rt !== this._rt) { this._rt = this.o.rt; if (this.o.rt) this.light.setQuality(this.o.rt); }
       this.giScale = this.o.rt >= 2 ? 0.6 : 0.5;
@@ -521,7 +524,7 @@
         const bad = gl.getParameter(this.tq.GPU_DISJOINT_EXT);
         const ms = gl.getQueryParameter(q, gl.QUERY_RESULT) / 1e6;
         gl.deleteQuery(q);
-        if (!bad && ms > 0 && ms < 400) this.ms += (ms - this.ms) * (this.ms ? 0.12 : 1);
+        if (!bad && ms > 0 && ms < 400) this.ms += (ms - this.ms) * (this.ms ? (ms > this.ms ? 0.22 : 0.1) : 1);
       }
     }
     /** resolução dinâmica: mantém o tempo da placa dentro do quadro */
@@ -531,14 +534,14 @@
       const ms = this.ms || 0;
       if (!ms || this.hold > 0) return;
       const goal = 1000 / this.o.fps;
-      if (ms > goal * 0.72 && this.si < STEPS.length - 1) { this.si += ms > goal * 1.1 ? Math.min(2, STEPS.length - 1 - this.si) : 1; this.hold = 0.9; this.ms = 0; this.setSize(this.ow, this.oh); }
-      else if (this.si > 0 && ms * Math.pow(STEPS[this.si - 1] / STEPS[this.si], 1.7) < goal * 0.56) { this.si -= 1; this.hold = 2.2; this.ms = 0; this.setSize(this.ow, this.oh); }
+      if (ms > goal * 0.79 && this.si < STEPS.length - 1) { this.si += ms > goal * 1.02 ? Math.min(2, STEPS.length - 1 - this.si) : 1; this.hold = 0.9; this.ms = 0; this.setSize(this.ow, this.oh); }
+      else if (this.si > 0 && ms * Math.pow(STEPS[this.si - 1] / STEPS[this.si], 1.7) < goal * 0.65) { this.si -= 1; this.hold = 2.2; this.ms = 0; this.setSize(this.ow, this.oh); }
     }
 
     /** uma explosão vem aí: já reduz um degrau se a folga for pequena, para não engasgar no clarão */
     brace() {
       if (this.o.scale !== 'auto' || !this.ms) return;
-      if (this.ms > (1000 / this.o.fps) * 0.42 && this.si < 4) { this.si += 1; this.hold = 1.5; this.ms = 0; this.setSize(this.ow, this.oh); }
+      if (this.ms > (1000 / this.o.fps) * 0.45 && this.si < 4) { this.si += 1; this.hold = 1.5; this.ms = 0; this.setSize(this.ow, this.oh); }
     }
 
     /** st: { view, dt, react, turning, ocean } */
@@ -575,9 +578,9 @@
       R.render(this.scene, cam);
 
       // 2 luz traçada
-      const vols = B.activeVolumes();
-      B.setVolume(vols[0]);
       const id = st.view === 'globe' ? 'globe' : 'map';
+      const vols = this.smoke.collect(B.activeVolumes(), st.dt * (st.speed || 1), id);
+      B.setVolume(vols[0]);
       if (this.o.rt && this.light.mats[id]) {
         if (this._id !== id || st.turning) this.light.reset = true;
         this._id = id;

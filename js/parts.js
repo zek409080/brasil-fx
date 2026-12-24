@@ -111,7 +111,8 @@
       float flow = mix(1.0, (nz.r * 0.7 + nz2.g * 0.6) * 1.7, uNoiseAmt);
       float band = pow(nz2.b, 3.0) * uNoiseAmt;
       vec3 col = mix(uColorB, uColorA, rim) * (rim * 1.25 + uCore) * flow + uColorA * band * 0.8;
-      gl_FragColor = vec4(col * uOpacity, 0.0);
+      // a silhueta some em vez de acabar num risco: onda de ar, não bola de vidro
+      gl_FragColor = vec4(col * uOpacity * (1.0 - smoothstep(0.50, 0.96, f)) * 1.25, 0.0);
     }
   `;
 
@@ -131,8 +132,8 @@
         uniforms: this.u, vertexShader: DOME_VERT, fragmentShader: DOME_FRAG, side: THREE.DoubleSide, ...ADDITIVE,
       });
       const geo = hemisphere
-        ? new THREE.SphereGeometry(1, 48, 16, 0, Math.PI * 2, 0, Math.PI / 2)
-        : new THREE.SphereGeometry(1, 48, 32);
+        ? new THREE.SphereGeometry(1, 128, 40, 0, Math.PI * 2, 0, Math.PI / 2)
+        : new THREE.SphereGeometry(1, 128, 72);
       this.mesh = new THREE.Mesh(geo, this.material);
       this.mesh.renderOrder = order;
       this.mesh.visible = false;

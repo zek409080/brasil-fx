@@ -78,7 +78,7 @@
     const smokeK = o.smoke ?? 1;
     const v = T.add(new B.Volume({
       origin: O, rng: ctx.r, core: o.core || C('#ffe2a0'), mid: o.mid || C('#ff7a1c'),
-      albedo: o.albedo || V(0.075, 0.066, 0.06), dust: o.dust || V(0.20, 0.155, 0.115),
+      albedo: o.albedo || V(0.075, 0.066, 0.06), dust: o.dust || V(0.20, 0.155, 0.115), fluid: o.fluid !== false,
     }));
     const head = V();
     const sm = { x: 0, y: 0, z: 0, r: 1, k: 0 };
@@ -112,7 +112,7 @@
         }
         v.cap.set(h, ring, a, sq);
         const st = (o.stem ?? 1) * smooth((t - 0.25) / 0.7);
-        const sw = S * (o.stemW || 1);
+        const sw = S * (o.stemW || 1) * (o.mush ? 1.35 : 1.15);
         v.stem.set(sw * (o.mush ? 0.62 : 0.55) * (1 + 0.05 * t), sw * (o.mush ? 0.42 : 0.38) * (1 + 0.06 * t), h, st);
         const sk = (o.skirt ?? 1) * smooth(t / 0.12) * (1 - smooth((t - life * 0.38) / (life * 0.32)));
         v.skirt.set(S * (0.5 + (o.mush ? 4.6 : 3.4) * (1 - Math.exp(-t / (o.mush ? 1.7 : 1.0)))), S * (0.36 + 0.72 * e1), 1, sk > 0.02 ? sk : 0);
@@ -121,7 +121,10 @@
         v.grow = Math.pow((S * 1.35) / a, 0.75);
         v.move.set((o.low ? 0.15 : 0.95) * (1 - Math.exp(-t / 2.6)) + 0.05 * t, S * 1.25 * Math.pow(t, 0.9) * lift, Math.pow((S * 2.2) / Math.max(v.skirt.x, 0.1), 0.8));
         v.shape.set((o.mush ? 0.42 : 0.50) / S, amp, 4.4 / a, old * 1.05 + (1 - smokeK) * smooth((t - 0.8) / 1.6) * 1.3);
-        v.dens = ((o.dens || 5.2) / S) * (1 - 0.72 * old) * B.tune.smoke;
+        v.dens = ((o.dens || 5.2) / S) * (1 - (v.fluid ? 0.40 : 0.72) * old) * B.tune.smoke;
+        // a forma manda no estouro; depois a fumaça segue sozinha, levada pela própria corrente
+        v.guide = o.mush ? 1 - 0.92 * smooth((t - 3.0) / 5.0) : 1 - 0.96 * smooth((t - 1.6) / (life * 0.42));
+        v.fade = old;
         // o vento inclina a coluna e carrega a nuvem
         const wd = Math.pow(t, 1.35) * (o.mush ? 0.55 : 0.42) * S;
         v.drift.set(B.tune.wind.x * wd, B.tune.wind.y * wd, h);

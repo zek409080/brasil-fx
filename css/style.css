@@ -456,10 +456,10 @@ body.is-paused #btnPause { color: var(--tungsten); background: rgba(255, 174, 66
 .timeline-track { height: 3px; border-radius: 3px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
 .timeline-fill {
   height: 100%;
-  width: 100%;
-  background: linear-gradient(90deg, var(--tungsten), var(--ember));
-  transform-origin: 0 50%;
-  transform: scaleX(0);
+  /* cor sólida que desliza: um degradê esticado a cada quadro travava a primeira tomada */
+  background: var(--tungsten);
+  transform: translateX(-100%);
+  will-change: transform;
 }
 .timeline-label { color: var(--paper-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
@@ -548,6 +548,33 @@ body.is-paused #btnPause { color: var(--tungsten); background: rgba(255, 174, 66
   color: var(--paper-3);
   text-shadow: 0 1px 8px rgba(0, 0, 0, 0.9);
 }
+
+/* raio guiado: energia e botões enquanto ele está aceso */
+.steer {
+  position: absolute;
+  left: 50%;
+  top: calc(var(--safe-t) + 84px);
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: min(560px, calc(100vw - 32px));
+  padding: 10px 12px 10px 16px;
+  border-radius: 16px;
+  animation: toast-in 560ms var(--spring) both;
+  touch-action: none;
+}
+.steer[hidden] { display: none; }
+.steer-main { flex: 1; min-width: 0; display: grid; gap: 6px; }
+.steer-row { display: flex; align-items: center; gap: 10px; }
+.steer-label { font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--paper-3); }
+.steer-track { flex: 1; height: 5px; border-radius: 99px; background: rgba(255, 255, 255, 0.14); overflow: hidden; }
+.steer-fill { height: 100%; background: #79e8ff; will-change: transform; }
+.steer.is-force .steer-fill { background: #b78bff; }
+.steer.is-force .steer-force { border-color: #b78bff; color: #e3d4ff; }
+.steer-text { margin: 0; font-size: 13px; color: var(--paper-2); }
+.steer .btn { flex: none; white-space: nowrap; user-select: none; -webkit-user-select: none; }
+body.is-steering #stage { cursor: crosshair; touch-action: none; }
 
 /* tooltip e aviso */
 .tooltip {
@@ -829,6 +856,9 @@ body.is-paused #btnPause { color: var(--tungsten); background: rgba(255, 174, 66
   }
   .toast { top: calc(var(--safe-t) + 134px); }
   .paused-tag { top: calc(var(--safe-t) + 134px); }
+  .steer { top: calc(var(--safe-t) + 148px); flex-wrap: wrap; padding: 10px 12px; }
+  .steer-main { flex-basis: 100%; }
+  .steer .btn { flex: 1; min-height: 44px; }
   .countdown { padding-right: 0; padding-top: calc(var(--safe-t) + 128px); }
   .leader { width: 132px; height: 132px; }
   .leader-num { font-size: 88px; }

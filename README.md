@@ -38,6 +38,10 @@ Estúdio de **efeitos visuais fictícios** sobre um mapa 3D do mundo inteiro, co
 | Mapa / globo | `G` | botão **Globo** |
 | Brasil / mundo inteiro | clicar em **Mapa 3D** de novo | igual |
 | Mexer na água | passar o mouse sobre o mar | |
+| Guiar o raio (FX-27) | mexer o mouse, setas ou `W` `A` `S` `D` | arrastar o dedo |
+| Força total do raio | segurar o clique ou `Shift` | segurar **Força total** |
+| Desligar o raio | `Esc` | botão **Desligar** |
+| Jogar mais planetas (FX-28 a FX-33) | clicar no mapa durante a tomada | tocar no mapa |
 
 **Ajustes** tem três abas:
 
@@ -75,8 +79,23 @@ Estúdio de **efeitos visuais fictícios** sobre um mapa 3D do mundo inteiro, co
 | FX-24 | Tornado de fogo (evento) | Um redemoinho de chamas que ilumina tudo em volta e suga os blocos |
 | FX-25 | Tempestade de raios (evento) | Nuvem carregada e uma sequência de raios que racham o chão |
 | FX-26 | Nova de gelo | Explosão azul e branca de névoa gelada, cristais e cubos de gelo |
+| FX-27 | Raio guiado | Um raio que vem do espaço e que **você controla**: segue o mouse ou o dedo e cava uma vala por onde passa |
+| FX-28 | Arremessar a Lua | A Lua em blocos cai do céu e se despedaça |
+| FX-29 | Arremessar Marte | Planeta vermelho, com muita poeira |
+| FX-30 | Arremessar Júpiter | O maior de todos |
+| FX-31 | Arremessar Saturno | Cai com o anel e tudo |
+| FX-32 | Arremessar o Sol | Uma bola de fogo que ilumina a região inteira |
+| FX-33 | Arremessar um cometa | Gelo, cauda azul e névoa fria |
 
 As teclas `1` a `9` escolhem os nove primeiros efeitos; os outros ficam nos cartões.
+
+## Raio guiado e planetas
+
+**Raio guiado (FX-27):** depois da contagem o raio liga e segue o mouse (ou o dedo). Ele tem 22 segundos de energia; em **Força total** fica violeta, cava mais e gasta mais rápido. Enquanto o raio está ligado, o botão direito gira a câmera. No mapa plano, a câmera acompanha quando o raio chega perto da borda da tela. **Repetir** refaz o mesmo caminho.
+
+**Planetas (FX-28 a FX-33):** cada um é feito de blocos, faz sombra enquanto cai e se quebra na batida. Durante a tomada, clique em outros lugares para jogar mais, até cinco por vez. Dá para trocar de planeta na lista entre um arremesso e outro.
+
+Tamanhos e velocidades são inventados para a cena e não têm relação com os astros reais.
 
 ## Criar meu efeito
 
@@ -108,11 +127,11 @@ O navegador **não dá acesso ao hardware de ray tracing** da placa (RTX / Ray A
 - **Luz traçada** (`js/rt.js`): sombra suave do sol, luz indireta com cor, luz e sombra das explosões e reflexos do terreno na água. Os raios são calculados em meia resolução, acumulados entre quadros e limpos por um filtro.
 - **4K por reconstrução** (`js/gfx.js`): a cena é desenhada numa resolução interna menor e reconstruída em 3840×2160 juntando quadros seguidos (mesma ideia do FSR 2). A resolução interna sobe e desce sozinha para segurar o alvo de quadros. Em **Nativa**, desenha tudo em 4K de verdade, e pesa mais. A **foto** é sempre nativa.
 - **Água** (`js/ocean.js`): ondas simuladas com FFT em duas escalas, espuma nas cristas e na costa, refração, água rasa, cáusticas e reflexo do sol, do fogo e da fumaça.
-- **Fogo e fumaça** (`js/volume.js`): nuvem 3D calculada ponto a ponto, com sombra própria, luz que se espalha por dentro, fuligem, poeira que rola e vento que carrega tudo.
+- **Fogo e fumaça** (`js/volume.js`): nuvem 3D calculada ponto a ponto, movida por uma simulação de fluido na placa de vídeo (`js/smoke.js`), com sombra própria, luz que se espalha por dentro, fuligem, poeira que rola e vento que carrega tudo.
 - **Céu** (`js/env.js`): espalhamento da luz na atmosfera conforme a hora (0 a 24 h), nuvens, estrelas e lua.
 - **Lente:** íris automática que fecha no clarão e reabre devagar, onda de choque que entorta a imagem, ar quente, raios de luz, bloom, lente gravitacional no buraco negro.
 
-As formas, cores e tempos são artísticos. Medido numa Radeon RX 6800 XT com saída em 4K e ray tracing ligado: média de 100 a 111 fps com nuclear, tsunami e buraco negro e a física da água ligada. Placas mais fracas usam 1080p ou 1440p em Auto; no celular o ray tracing vem desligado.
+As formas, cores e tempos são artísticos. Medido numa Radeon RX 6800 XT com saída em 4K e ray tracing ligado: média de 89 a 115 fps com nuclear, raio guiado, Júpiter e tsunami, no mapa e no globo. Placas mais fracas usam 1080p ou 1440p em Auto; no celular o ray tracing vem desligado.
 
 ## Eventos
 
@@ -158,6 +177,7 @@ js/util.js          aleatoriedade com semente, curvas, molas, formatação
 js/audio.js         motor de som procedural (Web Audio, sem arquivos de áudio)
 js/textures.js      texturas procedurais (fumaça, brilho, faísca, ruído)
 js/env.js           ruído 3D, biomas, clima, hora do dia e céu físico
+js/smoke.js         simulação de fluido da fumaça na GPU
 js/volume.js        fogo e fumaça volumétricos
 js/rt.js            ray tracing por software: sombras, luz indireta e reflexos
 js/ocean.js         ondas por FFT e sombreamento da água
@@ -175,6 +195,7 @@ js/effects.js       os efeitos FX-01 a FX-12 e o construtor do editor (com potê
 js/effects-extra.js Bomba Ridícula, Explosão de pixels e Buraco negro
 js/effects-weather.js eventos: tornado, tsunami, vulcão, terremoto e ataque alienígena
 js/effects-plus.js  raio orbital, meteoros, submarina, tornado de fogo, raios e gelo
+js/effects-space.js raio guiado e planetas para arremessar
 js/app.js           renderização, câmera, interface, tomadas e qualidade adaptativa
 ```
 

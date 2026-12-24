@@ -11,7 +11,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@500;700;800&family=Instrument+Sans:wght@400;500&family=JetBrains+Mono:wght@400;500&display=swap">
-<link rel="stylesheet" href="css/style.css?v=11">
+<link rel="stylesheet" href="css/style.css?v=12">
 
 <!-- three.js via CDN. O módulo abaixo expõe THREE como global para os scripts clássicos,
      o que permite abrir o site direto pelo arquivo (file://) sem servidor local. -->
@@ -40,29 +40,31 @@ window.addEventListener('error', function (e) {
   window.THREE = THREE;
   window.THREE_ADDONS = { OrbitControls };
 </script>
-<script defer src="js/brasil-geo.js?v=11"></script>
-<script defer src="js/mundo-geo.js?v=11"></script>
-<script defer src="js/util.js?v=11"></script>
-<script defer src="js/audio.js?v=11"></script>
-<script defer src="js/textures.js?v=11"></script>
-<script defer src="js/env.js?v=11"></script>
-<script defer src="js/volume.js?v=11"></script>
-<script defer src="js/world.js?v=11"></script>
-<script defer src="js/rt.js?v=11"></script>
-<script defer src="js/ocean.js?v=11"></script>
-<script defer src="js/gfx.js?v=11"></script>
-<script defer src="js/particles.js?v=11"></script>
-<script defer src="js/parts.js?v=11"></script>
-<script defer src="js/water.js?v=11"></script>
-<script defer src="js/map.js?v=11"></script>
-<script defer src="js/planet.js?v=11"></script>
-<script defer src="js/effects.js?v=11"></script>
-<script defer src="js/effects-extra.js?v=11"></script>
-<script defer src="js/effects-weather.js?v=11"></script>
-<script defer src="js/effects-plus.js?v=11"></script>
-<script defer src="js/weather.js?v=11"></script>
-<script defer src="js/studio.js?v=11"></script>
-<script defer src="js/app.js?v=11"></script>
+<script defer src="js/brasil-geo.js?v=12"></script>
+<script defer src="js/mundo-geo.js?v=12"></script>
+<script defer src="js/util.js?v=12"></script>
+<script defer src="js/audio.js?v=12"></script>
+<script defer src="js/textures.js?v=12"></script>
+<script defer src="js/env.js?v=12"></script>
+<script defer src="js/smoke.js?v=12"></script>
+<script defer src="js/volume.js?v=12"></script>
+<script defer src="js/world.js?v=12"></script>
+<script defer src="js/rt.js?v=12"></script>
+<script defer src="js/ocean.js?v=12"></script>
+<script defer src="js/gfx.js?v=12"></script>
+<script defer src="js/particles.js?v=12"></script>
+<script defer src="js/parts.js?v=12"></script>
+<script defer src="js/water.js?v=12"></script>
+<script defer src="js/map.js?v=12"></script>
+<script defer src="js/planet.js?v=12"></script>
+<script defer src="js/effects.js?v=12"></script>
+<script defer src="js/effects-extra.js?v=12"></script>
+<script defer src="js/effects-weather.js?v=12"></script>
+<script defer src="js/effects-plus.js?v=12"></script>
+<script defer src="js/effects-space.js?v=12"></script>
+<script defer src="js/weather.js?v=12"></script>
+<script defer src="js/studio.js?v=12"></script>
+<script defer src="js/app.js?v=12"></script>
 </head>
 <body>
 <canvas id="stage" aria-label="Mapa 3D do mundo. Arraste para girar, role ou use pinça para aproximar, clique ou toque para marcar um ponto."></canvas>
@@ -229,6 +231,15 @@ window.addEventListener('error', function (e) {
     <button type="button" data-time="dia" aria-pressed="false" aria-label="Dia" title="Dia (H)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M18.4 5.6l-1.6 1.6M7.2 16.8l-1.6 1.6"/></svg></button>
     <button type="button" data-time="tarde" aria-pressed="true" aria-label="Entardecer" title="Entardecer (H)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 16a5 5 0 0 1 10 0M3 16h1.8M19.2 16H21M12 6.5V9M5.8 9.8l1.5 1.5M18.2 9.8l-1.5 1.5M4 19.5h16"/></svg></button>
     <button type="button" data-time="noite" aria-pressed="false" aria-label="Noite" title="Noite (H)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 14.2A8 8 0 0 1 9.8 4.5a8 8 0 1 0 9.7 9.7z"/></svg></button>
+  </div>
+
+  <div class="steer glass" id="steer" role="group" aria-label="Controle do raio" hidden>
+    <div class="steer-main">
+      <div class="steer-row"><span class="mono steer-label">Energia</span><div class="steer-track"><div class="steer-fill" id="steerFill"></div></div></div>
+      <p class="steer-text" id="steerText">Mexa o mouse para guiar o raio</p>
+    </div>
+    <button class="btn btn-ghost btn-small steer-force" id="steerForce" type="button" title="Segure para força total (Shift)">Força total</button>
+    <button class="btn btn-ghost btn-small" id="steerStop" type="button" title="Desligar o raio (Esc)">Desligar</button>
   </div>
 
   <p class="fiction-strip" role="note">Experiência fictícia · apenas efeitos visuais · sem cálculos reais de alcance ou danos</p>

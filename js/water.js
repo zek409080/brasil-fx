@@ -202,8 +202,19 @@
       vec4 c = S(p);
       vec2 z = Z(p);
       bool land = z.y > 0.5;
-      float e = z.x + c.r, sea = e, flo = e;
+      float e = z.x + c.r;
       bool wet = c.r > 0.004;
+      // a frente da enchente é redonda: o nível baixa perto do chão seco (parede alta não conta)
+      if (land && wet) {
+        float a = 0.0;
+        for (int k = 2; k <= 4; k += 2) for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+          ivec2 q = p + ivec2(i, j) * k;
+          vec2 g = Z(q);
+          a += g.y > 0.5 && g.x < e - 0.02 ? min(S(q).r / c.r, 1.0) : 1.0;
+        }
+        e -= c.r * 0.86 * (1.0 - smoothstep(0.42, 0.97, a / 18.0));
+      }
+      float sea = e, flo = e;
       if (land) {
         float s = 0.0, w = 0.0;
         for (int k = 1; k <= 5 && w == 0.0; k++) for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
@@ -227,6 +238,13 @@
           if (!land && abs(e - flo) < 0.5) flo = e;
           else if ((land ? z.x : e) < bz - 0.1) flo = bz - 0.05;
         } else flo = -6.0;
+      }
+      // onda grande passando por cima da beirada: as duas camadas usam o mesmo nível, sem rasgo entre elas
+      if (!land || wet) {
+        float hd = land ? c.r : 0.0;
+        for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) { ivec2 q = p + ivec2(i, j); if (Z(q).y > 0.5) hd = max(hd, S(q).r); }
+        float k = smoothstep(0.22, 0.65, hd);
+        sea = mix(sea, e, k); flo = mix(flo, e, k);
       }
       vec2 v = 0.5 * vec2(c.g + S(p - ivec2(1, 0)).g, c.b + S(p - ivec2(0, 1)).b);
       gl_FragColor = vec4(sea, c.r, c.a, length(v));
