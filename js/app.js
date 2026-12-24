@@ -22,13 +22,14 @@
   }
 
   const THREE = window.THREE;
-  const { OrbitControls, EffectComposer, RenderPass, UnrealBloomPass, ShaderPass } = window.THREE_ADDONS;
+  const { OrbitControls, EffectComposer, UnrealBloomPass, ShaderPass } = window.THREE_ADDONS;
   const U = B.util;
   const { Spring, clamp, clamp01, lerp, smooth } = U;
 
   // ------------------------------------------------------------ dispositivo e preferências
   const coarse = matchMedia('(pointer: coarse)').matches;
   const isMobile = coarse && Math.min(screen.width, screen.height) < 900;
+  B.lowEnd = isMobile;
   const prefersReduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const saved = U.store.read();
   // efeitos criados pelo usuário (guardados só neste navegador)
@@ -55,6 +56,8 @@
     cinematic: typeof saved.cinematic === 'boolean' ? saved.cinematic : !prefersReduced,
     crater: typeof saved.crater === 'boolean' ? saved.crater : true,
     missile: !!saved.missile,
+    time: ['dia', 'tarde', 'noite'].includes(saved.time) ? saved.time : 'tarde',
+    quality: ['auto', 'ultra', 'alta', 'media', 'leve'].includes(saved.quality) ? saved.quality : 'auto',
     light: typeof saved.light === 'number' ? Math.min(2.5, Math.max(0.5, saved.light)) : 1.3,
     fx: B.EFFECTS.some((f) => f.id === saved.fx) ? saved.fx : B.EFFECTS[0].id,
   };
@@ -82,6 +85,16 @@
       uFlash: { value: 0 },
       uFlashColor: { value: new THREE.Vector3(1, 1, 1) },
       uFlashPos: { value: new THREE.Vector2(0.5, 0.5) },
+      tB0: { value: null },                                    // bloom estreito e largo (raios, sujeira da lente, traço anamórfico)
+      tB1: { value: null },
+      uRays: { value: 0 },
+      uDirt: { value: 0.0 },
+      uStreak: { value: 0.0 },
+      uShock: { value: new THREE.Vector4(0.5, 0.5, 0, 0) },    // centro, raio e força da onda que entorta a imagem
+      uHaze: { value: new THREE.Vector4(0.5, 0.5, 0.1, 0) },   // ar quente tremendo
+      uLens: { value: new THREE.Vector4(0.5, 0.5, 0.1, 0) },   // lente gravitacional (buraco negro)
+      uSharp: { value: 0.22 },
+      uTexel: { value: new THREE.Vector2(1 / 1280, 1 / 720) },
     },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
@@ -101,6 +114,16 @@
       uniform float uFlash;
       uniform vec3 uFlashColor;
       uniform vec2 uFlashPos;
+      uniform sampler2D tB0;
+      uniform sampler2D tB1;
+      uniform float uRays;
+      uniform float uDirt;
+      uniform float uStreak;
+      uniform vec4 uShock;
+      uniform vec4 uHaze;
+      uniform vec4 uLens;
+      uniform float uSharp;
+      uniform vec2 uTexel;
       varying vec2 vUv;
 
       vec3 rrtOdt(vec3 v) {
@@ -123,23 +146,84 @@
         p3 += dot(p3, p3.yzx + 33.33);
         return fract((p3.x + p3.y) * p3.z);
       }
+      float vn(vec2 p) {
+        vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+      }
       void main() {
+        vec2 asp = vec2(uAspect, 1.0);
+        vec2 uv = vUv;
+        float edge = 0.0;
+        if (uShock.w > 0.0) {
+          vec2 q = (vUv - uShock.xy) * asp;
+          float r = length(q);
+          float w = 0.018 + uShock.z * 0.10;
+          float x = (r - uShock.z) / w;
+          float g = exp(-x * x) * uShock.w;
+          uv -= (q / max(r, 1e-4)) * g * sin(clamp(x, -1.5, 1.5) * 1.6) * 0.045 / asp;
+          edge = g * smoothstep(-0.2, 0.7, x) * (1.0 - smoothstep(0.7, 1.8, x));
+        }
+        if (uHaze.w > 0.0) {
+          vec2 q = (vUv - uHaze.xy) * asp / max(uHaze.z, 1e-3);
+          q.y = q.y > 0.0 ? q.y * 0.5 : q.y * 1.6;
+          float m = exp(-dot(q, q) * 1.4) * uHaze.w;
+          vec2 np = vUv * asp * 26.0;
+          uv += (vec2(vn(np + vec2(0.0, -uTime * 3.4)), vn(np + vec2(17.0, -uTime * 2.9))) - 0.5) * m * 0.011;
+        }
+        float hole = 0.0;
+        if (uLens.w > 0.0) {
+          vec2 q = (vUv - uLens.xy) * asp;
+          float r = length(q);
+          float rs = uLens.z;
+          float bend = rs * rs / max(r, rs * 0.35) * (1.0 - smoothstep(rs * 4.0, rs * 8.0, r)) * step(rs * 0.92, r);
+          uv -= (q / max(r, 1e-4)) * bend * uLens.w / asp;
+        }
         vec2 d = vUv - 0.5;
-        vec2 da = d * vec2(uAspect, 1.0);
+        vec2 da = d * asp;
         float r2 = dot(da, da);
-        vec2 off = d * r2 * uCA;
+        vec2 off = d * (r2 * uCA + edge * 0.02);
         vec3 col;
-        col.r = texture2D(tDiffuse, vUv + off).r;
-        col.g = texture2D(tDiffuse, vUv).g;
-        col.b = texture2D(tDiffuse, vUv - off).b;
+        col.r = texture2D(tDiffuse, uv + off).r;
+        col.g = texture2D(tDiffuse, uv).g;
+        col.b = texture2D(tDiffuse, uv - off).b;
         if (any(isnan(col)) || any(isinf(col))) col = vec3(0.0);
         col = clamp(col, 0.0, 256.0);
+        // nitidez leve, limitada para não criar halos em volta do fogo
+        vec3 bl = (min(texture2D(tDiffuse, uv + vec2(uTexel.x, 0.0)).rgb, 4.0) + min(texture2D(tDiffuse, uv - vec2(uTexel.x, 0.0)).rgb, 4.0)
+                 + min(texture2D(tDiffuse, uv + vec2(0.0, uTexel.y)).rgb, 4.0) + min(texture2D(tDiffuse, uv - vec2(0.0, uTexel.y)).rgb, 4.0)) * 0.25;
+        vec3 cl = min(col, 4.0);
+        col = max(col + clamp((cl - bl) * uSharp * 2.0, -0.12 * (cl + 0.02), 0.12 * (cl + 0.02)), 0.0);
+        col *= 1.0 + edge * 0.35;
+        if (uRays > 0.0) {
+          // raios de luz: soma o bloom ao longo da reta até a fonte
+          vec2 dl = (uFlashPos - vUv) / 18.0 * 0.92;
+          vec2 p = vUv + dl * hash(gl_FragCoord.xy);
+          vec3 ry = vec3(0.0);
+          float wt = 1.0;
+          for (int i = 0; i < 18; i++) { ry += min(texture2D(tB0, p).rgb, 3.0) * wt; p += dl; wt *= 0.93; }
+          col += ry / 18.0 * uRays;
+        }
+        if (uStreak > 0.0) {
+          vec3 st = vec3(0.0);
+          for (int i = -7; i <= 7; i++) { float k = float(i); st += min(texture2D(tB1, vUv + vec2(k * 0.028 + 0.01 * (hash(gl_FragCoord.xy) - 0.5), 0.0)).rgb, 4.0) * exp(-k * k * 0.05); }
+          col += st * vec3(0.55, 0.75, 1.0) * uStreak * 0.03;
+        }
+        if (uDirt > 0.0) {
+          vec2 dp = vUv * asp;
+          float sp = smoothstep(0.62, 0.95, vn(dp * 9.0) * 0.7 + vn(dp * 31.0) * 0.3) + 0.6 * smoothstep(0.75, 0.98, vn(dp * vec2(4.0, 60.0) + 7.0));
+          col += min(texture2D(tB1, vUv).rgb, 3.0) * sp * uDirt;
+        }
         if (uFlash > 0.0) {
           vec2 fd = (vUv - uFlashPos) * vec2(uAspect, 1.0);
           float g = exp(-dot(fd, fd) * 3.0);
           col += uFlashColor * uFlash * (0.3 + 1.7 * g);
         }
         col = acesFilmic(col * uExposure);
+        // gradação: sombras um pouco frias, altas-luzes quentes, contraste suave
+        float lm = dot(col, vec3(0.2126, 0.7152, 0.0722));
+        col = mix(vec3(lm), col, 1.07);
+        col += (vec3(-0.006, 0.0, 0.010) * (1.0 - lm) + vec3(0.012, 0.003, -0.010) * lm) * smoothstep(0.0, 0.15, lm);
+        col = clamp(col, 0.0, 1.0);
         col = toSRGB(col);
         float v = smoothstep(0.45, 1.25, length(da) * 1.35);
         col *= 1.0 - uVignette * v;
@@ -166,9 +250,15 @@
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.1, 2000);
 
-  const rt = new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, samples: isMobile ? 0 : 4 });
+  const rt = new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType });
   const composer = new EffectComposer(renderer, rt);
-  composer.addPass(new RenderPass(scene, camera));
+  const LEVELS = { // passos do volume, passos de sombra, escala do volume
+    ultra: [96, 6, 0.85], alta: [64, 5, 0.66], media: [38, 3, 0.45], leve: [24, 2, 0.34],
+  };
+  const LEVEL_ORDER = ['ultra', 'alta', 'media', 'leve'];
+  Q.level = settings.quality !== 'auto' ? settings.quality : isMobile ? 'leve' : 'alta';
+  const scenePass = new B.ScenePass(renderer, scene, camera, { samples: isMobile ? 0 : 4, steps: LEVELS[Q.level][0], lsteps: LEVELS[Q.level][1], scale: LEVELS[Q.level][2] });
+  composer.addPass(scenePass);
   const bloomPass = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.6, 0.45, 1.2);
   // Entrada do bloom: descarta NaN/Inf e limita o HDR. Um único pixel inválido, espalhado
   // pelo desfoque, apagaria a tela inteira; valores altos demais "lavariam" o quadro.
@@ -201,6 +291,8 @@
   const finalPass = new ShaderPass(FinalShader);
   composer.addPass(finalPass);
   const FU = finalPass.uniforms;
+  FU.tB0.value = bloomPass.renderTargetsVertical[1].texture;
+  FU.tB1.value = bloomPass.renderTargetsVertical[3].texture;
 
   canvas.addEventListener('webglcontextlost', (e) => {
     e.preventDefault();
@@ -320,6 +412,7 @@
     composer.setPixelRatio(Q.dpr);
     composer.setSize(w, h);
     FU.uAspect.value = w / h;
+    FU.uTexel.value.set(1 / (w * Q.dpr), 1 / (h * Q.dpr));
     if (view !== 'globe') controls.maxDistance = Math.max(95, fitRadius() * 1.2);
     if (map) map.starU.uPR.value = Q.dpr;
     placeIndicator(true);
@@ -568,7 +661,84 @@
     ui.pointInfo.closest('.step').classList.remove('is-done');
   }
 
+  // ------------------------------------------------------------ hora do dia
+  let baseExpo = 1;
+  let expo = 1;
+  function applyTime() {
+    baseExpo = B.applyTime(sceneU, settings.time, view === 'globe').expo;
+    expo = baseExpo;
+    for (const b of document.querySelectorAll('[data-time]')) b.setAttribute('aria-pressed', String(b.dataset.time === settings.time));
+  }
+
   // ------------------------------------------------------------ tomadas
+  function clearLens() {
+    FU.uShock.value.w = 0;
+    FU.uHaze.value.w = 0;
+    FU.uLens.value.w = 0;
+    FU.uRays.value = 0;
+    sceneU.uSmokeK.value = 0;
+  }
+  const pj = new THREE.Vector3();
+  const pc = new THREE.Vector3();
+  const pr = new THREE.Vector3();
+  /** projeta um ponto e devolve quanto vale, em altura de tela, uma unidade do mundo ali */
+  function toScreen(p, out) {
+    pj.copy(p).project(camera);
+    out.x = pj.x * 0.5 + 0.5;
+    out.y = pj.y * 0.5 + 0.5;
+    pc.copy(p).sub(camera.position);
+    camera.getWorldDirection(pr);
+    const depth = Math.max(0.5, pc.dot(pr));
+    return 0.5 / (Math.tan((camera.fov * Math.PI) / 360) * depth);
+  }
+  /** lente de cinema: onda de choque que entorta a imagem, ar quente, raios e exposição do olho */
+  function updateLens(t, f, dt) {
+    const soft = settings.reduced ? 0.3 : 1;
+    // cada clarão forte dispara uma onda (vale também para o colapso do buraco negro e a erupção)
+    if (f.flash > 0.22 && !take.flashOn) {
+      take.flashOn = true;
+      take.shock = { t, p: f.flashPos.clone(), k: Math.min(2.4, 0.7 + (take.def.craterK || 0.6) * 0.45) };
+    } else if (f.flash < 0.05) take.flashOn = false;
+    const s = take.shock;
+    if (s) {
+      const u = (t - s.t) / (0.9 + 0.5 * s.k);
+      const k = toScreen(s.p, FU.uShock.value);
+      FU.uShock.value.z = (1 - Math.pow(1 - Math.min(1, Math.max(0, u)), 2.2)) * (9 + 9 * s.k) * k;
+      FU.uShock.value.w = u >= 0 && u < 1 && pj.z < 1 ? Math.pow(1 - u, 1.4) * smooth01(u * 12) * soft : 0;
+    }
+    const h = stage.heat;
+    pj.set(h.x, take.origin.y + 1.2, h.z);
+    const hk = toScreen(pc.copy(pj), FU.uHaze.value);
+    FU.uHaze.value.z = Math.max(0.02, h.r * 1.9 * hk);
+    FU.uHaze.value.w = Math.min(1, h.s * 0.6) * soft;
+    if (f.lens) {
+      const lk = toScreen(f.lens.pos, FU.uLens.value);
+      FU.uLens.value.z = f.lens.r * lk;
+      FU.uLens.value.w = f.lens.k;
+    } else FU.uLens.value.w = 0;
+    // luz total no palco: guia os raios e a adaptação da exposição
+    let lum = 0;
+    let best = null;
+    for (const l of stage.lights) {
+      const v = Math.max(l.col.x, l.col.y, l.col.z);
+      lum += v;
+      if (!best || v > best.v) best = { v, p: l.pos };
+    }
+    if (f.flash <= 0.001 && best && best.v > 0.5) {
+      toScreen(best.p, FU.uFlashPos.value);
+    }
+    FU.uRays.value = pj.z < 1 ? Math.min(0.85, lum * 0.024) * soft : 0;
+    const target = baseExpo / (1 + Math.min(1.1, lum * 0.016 + f.flash * 0.35));
+    expo += (target - expo) * (1 - Math.exp(-Math.max(dt, 1 / 120) * (target < expo ? 9 : 1.6)));
+    // sombra da nuvem no chão
+    const c = f.smoke;
+    if (c && c.k > 0) {
+      sceneU.uSmokeSh.value.set(c.x, c.y, c.z, c.r);
+      sceneU.uSmokeK.value = Math.min(0.85, c.k);
+    } else sceneU.uSmokeK.value = 0;
+  }
+  const smooth01 = (x) => { const k = clamp01(x); return k * k * (3 - 2 * k); };
+
   function endTake() {
     if (!take) return;
     if (take.missile) take.missile.dispose();
@@ -578,6 +748,7 @@
     stage.reset();
     stage.apply();
     FU.uFlash.value = 0;
+    clearLens();
     take = null;
   }
 
@@ -651,7 +822,7 @@
     const bus = audio.bus();
     camera.updateMatrixWorld();
     const fx = def.build({
-      root, origin, H: map.H, q: Q.particles, reduced: settings.reduced, r: U.rng(seed),
+      root, origin, base: terr().baseAt(origin.x, origin.z), q: Q.particles, reduced: settings.reduced, r: U.rng(seed),
       tex, stage, camera, audio, bus,
     });
     const missile = settings.missile
@@ -755,7 +926,11 @@
     phase = 'done';
     ui.body.classList.remove('is-filming');
     orbit.active = false;
-    if (point) markerVis.set(1);
+    if (point) {
+      markerVis.set(1);
+      if (point.kind === 'planet') planet.setSelected(point.state);
+      else map.setSelected(point.state);
+    }
     setSheet(true);
     syncUI();
   }
@@ -790,6 +965,8 @@
         saveCraters();
       }
       phase = 'running';
+      map.setSelected(-1);
+      if (planet) planet.setSelected(-9);
       ui.countdown.hidden = true;
       markerVis.set(0);
       sceneU.uMarker.value.w = 0;
@@ -806,7 +983,7 @@
     stage.gain = settings.light;
     stage.apply();
 
-    let flash = f.flash * Math.min(1.6, 0.4 + 0.6 * settings.light);
+    let flash = f.flash * Math.min(1.6, 0.4 + 0.6 * settings.light) * 0.42;
     if (settings.reduced) flash = Math.min(flash, 0.3);
     FU.uFlash.value = flash;
     if (flash > 0.001) {
@@ -814,6 +991,7 @@
       FU.uFlashPos.value.set(tmpV.x * 0.5 + 0.5, tmpV.y * 0.5 + 0.5);
       FU.uFlashColor.value.copy(f.flashColor);
     }
+    updateLens(t, f, dt);
     shakeAmp = settings.reduced ? 0 : f.shake;
 
     const dur = take.fx.duration;
@@ -875,7 +1053,8 @@
     $('optLight').value = String(lv);
     $('optLight').style.setProperty('--pct', ((lv - 50) / 2) + '%');
     $('optLightOut').textContent = lv + '%';
-    bloomPass.strength = 0.6 * Math.pow(settings.light, 0.55);
+    bloomPass.strength = 0.5 * Math.pow(settings.light, 0.55);
+    for (const b of document.querySelectorAll('[data-quality]')) b.setAttribute('aria-pressed', String(b.dataset.quality === settings.quality));
     ui.volume.value = String(Math.round(settings.volume * 100));
     ui.volume.style.setProperty('--pct', Math.round(settings.volume * 100) + '%');
     ui.btnMute.setAttribute('aria-pressed', settings.muted ? 'true' : 'false');
@@ -1226,6 +1405,7 @@
     if (point && point.kind !== (g ? 'planet' : 'map')) clearPoint();
     if (phase === 'done') phase = 'idle';
     if (g) {
+      applyTime();
       MAP_FOG.copy(sceneU.uFog.value);
       sceneU.uFog.value.set(planet.R * 6, planet.R * 12);
       controls.enablePan = false;
@@ -1245,6 +1425,7 @@
       }
       if (!quiet) toast(`Gire o planeta e ${coarse ? 'toque' : 'clique'} em qualquer lugar (terra ou mar) para marcar o ponto`, 3800);
     } else {
+      applyTime();
       if (MAP_FOG.x > 0) sceneU.uFog.value.copy(MAP_FOG);
       controls.enablePan = true;
       controls.minDistance = 5;
@@ -1312,6 +1493,23 @@
     toast('Mapa resetado: terreno de volta ao original');
   }
   btnResetMap.addEventListener('click', () => resetMap(false));
+  for (const b of document.querySelectorAll('[data-time]')) {
+    b.addEventListener('click', () => {
+      settings.time = b.dataset.time;
+      persist();
+      applyTime();
+      audio.uiBlip('select');
+    });
+  }
+  for (const b of document.querySelectorAll('[data-quality]')) {
+    b.addEventListener('click', () => {
+      settings.quality = b.dataset.quality;
+      persist();
+      setLevel(settings.quality !== 'auto' ? settings.quality : isMobile ? 'leve' : 'alta');
+      syncSettingsUI();
+      audio.uiBlip('select');
+    });
+  }
   $('btnResetCraters').addEventListener('click', () => resetMap(true));
   $('optCrater').addEventListener('change', () => {
     settings.crater = $('optCrater').checked;
@@ -1357,6 +1555,14 @@
       case 'm': case 'M':
         toggleMute();
         break;
+      case 'h': case 'H': {
+        const o = ['dia', 'tarde', 'noite'];
+        settings.time = o[(o.indexOf(settings.time) + 1) % 3];
+        persist();
+        applyTime();
+        toast(B.TIMES[settings.time].nome, 1200);
+        break;
+      }
       case 't': case 'T':
         resetMap(false);
         break;
@@ -1388,6 +1594,13 @@
 
   // ------------------------------------------------------------ qualidade adaptativa
   const perf = { acc: 0, frames: 0, slow: 0, fast: 0 };
+  function setLevel(id) {
+    Q.level = id;
+    scenePass.setQuality(...LEVELS[id]);
+    const hq = !isMobile && (id === 'ultra' || id === 'alta');
+    if (map) map.setDetail(hq);
+    if (planet) planet.setDetail(hq);
+  }
   function perfSample(dtRaw) {
     if (dtRaw > 0.25 || !entered || manual) return;
     perf.acc += dtRaw;
@@ -1397,7 +1610,11 @@
     perf.acc = 0;
     perf.frames = 0;
     if (fps < 45) { perf.slow += 1; perf.fast = 0; } else if (fps > 57) { perf.fast += 1; perf.slow = 0; } else { perf.slow = 0; perf.fast = 0; }
-    if (perf.slow >= 2 && Q.dpr > Q.dprMin + 0.01) {
+    const lv = LEVEL_ORDER.indexOf(Q.level);
+    if (settings.quality === 'auto' && perf.slow >= 1 && take && lv < LEVEL_ORDER.length - 1) {
+      setLevel(LEVEL_ORDER[lv + 1]);
+      perf.slow = 0;
+    } else if (perf.slow >= 2 && Q.dpr > Q.dprMin + 0.01) {
       Q.dpr = Math.max(Q.dprMin, Q.dpr - 0.2);
       perf.slow = 0;
       resize();
@@ -1441,7 +1658,13 @@
     } else {
       FU.uFlash.value = 0;
       shakeAmp = 0;
+      expo += (baseExpo - expo) * (1 - Math.exp(-dt * 1.6));
     }
+    FU.uExposure.value = 1.15 * expo;
+    const fxOn = bloomPass.enabled && !settings.reduced;
+    FU.uDirt.value = fxOn ? 0.07 : 0;
+    FU.uStreak.value = fxOn ? 0.5 : 0;
+    if (!fxOn) FU.uRays.value = 0;
 
     if (shakeAmp > 0.001) {
       const a = shakeAmp * 0.011;
@@ -1456,6 +1679,7 @@
     // marcador
     if (planet && view === 'globe') {
       planet.update(dt);
+      planet.sync(camera);
       if (point && point.kind === 'planet') {
         planet.worldPoint(point.dir, markerPos);
         beamDir.copy(markerPos).normalize();
@@ -1542,12 +1766,16 @@
     await nextFrame();
     tex = B.makeTextures();
     sceneU = B.makeSceneUniforms();
-    map = new B.BrazilMap(window.BRASIL_GEO, sceneU, { labelRes: isMobile ? 1024 : 2048, starCount: isMobile ? 800 : 1400, cell: isMobile ? 0.42 : 0.27, debris: isMobile ? 2200 : 7000 });
+    applyTime();
+    scenePass.init(sceneU);
+    scene.add(B.makeSky(sceneU));
+    map = new B.BrazilMap(window.BRASIL_GEO, sceneU, { labelRes: isMobile ? 1024 : 2048, starCount: isMobile ? 800 : 1400, cell: isMobile ? 0.42 : 0.27, debris: isMobile ? 2200 : 7000, hq: !isMobile });
+    map.beam.mesh.layers.set(1);
     scene.add(map.group);
     if (window.MUNDO_GEO && B.VoxelPlanet) {
       loadingText.textContent = 'Montando o planeta em blocos…';
       await nextFrame();
-      planet = new B.VoxelPlanet(window.MUNDO_GEO, window.BRASIL_GEO, sceneU, isMobile ? { R: 60, n: 136, maskW: 2048, debris: 2200 } : { R: 70, n: 256, maskW: 4096, debris: 7000 });
+      planet = new B.VoxelPlanet(window.MUNDO_GEO, window.BRASIL_GEO, sceneU, isMobile ? { R: 60, n: 136, maskW: 2048, debris: 2200, hq: false } : { R: 70, n: 256, maskW: 4096, debris: 7000 });
       scene.add(planet.root);
     } else {
       document.querySelector('.viewswitch').hidden = true;
@@ -1560,6 +1788,7 @@
     syncSettingsUI();
     selectFx(settings.fx, false);
     clearPoint();
+    setLevel(Q.level);
     loadingText.textContent = 'Aquecendo os efeitos…';
     await nextFrame();
     try {
@@ -1588,7 +1817,7 @@
     get take() { return take; },
     get quality() { return { ...Q, bloom: bloomPass.enabled }; },
     get map() { return map; },
-    renderer, scene, camera, controls,
+    renderer, scene, camera, controls, FU, sceneU: () => sceneU, scenePass,
     /** avança n quadros manualmente (depuração com a aba oculta) */
     step(n = 1, dt = 1 / 60) {
       for (let i = 0; i < n; i++) tick(last + dt * 1000);

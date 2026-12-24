@@ -87,7 +87,7 @@
 
   /** Atlas 2x2 de baforadas: máscara radial deformada por fbm + sombreamento interno. */
   function puff() {
-    const N = 128;
+    const N = B.lowEnd ? 128 : 256;
     const c = canvas(N * 2, N * 2);
     const ctx = c.getContext('2d');
     const img = ctx.createImageData(N * 2, N * 2);

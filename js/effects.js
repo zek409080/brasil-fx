@@ -36,10 +36,11 @@
       this.ctx = ctx;
       this.parts = [];
       this.systems = [];
-      this.frame = { flash: 0, flashColor: V(1, 0.9, 0.8), flashPos: V(), shake: 0, dim: 1 };
+      this.frame = { flash: 0, flashColor: V(1, 0.9, 0.8), flashPos: V(), shake: 0, dim: 1, lens: null };
     }
     add(part) {
       this.parts.push(part);
+      part.mesh.traverse((o) => { if (o.material) o.layers.set(o.material.transparent ? 1 : 0); });
       this.ctx.root.add(part.mesh);
       return part;
     }
@@ -63,6 +64,75 @@
     }
   }
 
+  /**
+   * Bola de fogo volumétrica que sobe, rola e vira fumaça (forma artística, sem física real).
+   * S = tamanho, lift = quanto sobe, life = até quando dura, mush = cogumelo alto,
+   * low = nuvem baixa e larga. update(t, cor, intensidade) devolve o ponto de luz.
+   */
+  function blastVolume(ctx, T, o = {}) {
+    const O = o.at || ctx.origin;
+    const S = o.S || 1;
+    const lift = o.lift || 1;
+    const life = o.life || 9;
+    const hk = o.heat ?? 1;
+    const smokeK = o.smoke ?? 1;
+    const v = T.add(new B.Volume({
+      origin: O, rng: ctx.r, core: o.core || C('#ffe2a0'), mid: o.mid || C('#ff7a1c'),
+      albedo: o.albedo || V(0.075, 0.066, 0.06), dust: o.dust || V(0.28, 0.21, 0.145),
+    }));
+    const head = V();
+    const sm = { x: 0, y: 0, z: 0, r: 1, k: 0 };
+    const HE = o.mush
+      ? [[0, 2.4], [0.5, 2.0], [1.5, 1.55], [3, 1.25], [5.5, 0.95], [9, 0.5], [13, 0]]
+      : [[0, 2.2], [0.2, 1.8], [0.6, 1.5], [1.3, 1.25], [2.4, 0.98], [4, 0.62], [7, 0]];
+    return {
+      v, head, smoke: sm,
+      update(t, lcol, I) {
+        if (t < 0 || t > life) { v.hide(); sm.k = 0; return head; }
+        v.show();
+        const pop = 1 - Math.exp(-t / 0.13);
+        const e1 = 1 - Math.exp(-t / (o.mush ? 1.5 : 0.8));
+        const e2 = 1 - Math.exp(-t / (o.mush ? 3.0 : 2.4));
+        let h, ring, a, sq;
+        if (o.mush) {
+          h = S * (0.35 + 0.35 * pop + 4.9 * lift * e2 + 0.10 * t);
+          ring = S * (0.05 + 1.25 * e2 + 0.03 * t);
+          a = S * (0.25 + 0.75 * pop + 0.42 * e1 + 0.035 * t);
+          sq = 0.92 - 0.16 * e2;
+        } else if (o.low) {
+          h = S * (0.3 + 0.35 * pop + 0.30 * lift * t);
+          ring = S * (0.5 * pop + 2.1 * e1 + 0.05 * t);
+          a = S * (0.2 + 0.72 * pop + 0.3 * e1 + 0.05 * t);
+          sq = 0.8;
+        } else {
+          h = S * (0.25 + 0.55 * pop + lift * (0.85 * Math.pow(t, 0.82)));
+          ring = S * (0.05 + 0.75 * e2 + 0.06 * t);
+          a = S * (0.22 + 0.80 * pop + 0.32 * e1 + 0.10 * Math.pow(t, 0.8));
+          sq = 0.95;
+        }
+        v.cap.set(h, ring, a, sq);
+        const st = (o.stem ?? 1) * smooth((t - 0.25) / 0.7);
+        const sw = S * (o.stemW || 1);
+        v.stem.set(sw * (o.mush ? 0.62 : 0.55) * (1 + 0.05 * t), sw * (o.mush ? 0.42 : 0.38) * (1 + 0.06 * t), h, st);
+        const sk = (o.skirt ?? 1) * smooth(t / 0.12) * (1 - smooth((t - life * 0.38) / (life * 0.32)));
+        v.skirt.set(S * (0.5 + (o.mush ? 4.6 : 3.4) * (1 - Math.exp(-t / (o.mush ? 1.7 : 1.0)))), S * (0.3 + 0.55 * e1), 1, sk > 0.02 ? sk : 0);
+        const old = smooth((t - life * (o.mush ? 0.6 : 0.45)) / (life * (o.mush ? 0.42 : 0.56)));
+        const amp = a * (0.80 + 0.25 * old);
+        v.grow = Math.pow((S * 1.35) / a, 0.75);
+        v.move.set((o.low ? 0.15 : 0.95) * (1 - Math.exp(-t / 2.6)) + 0.05 * t, S * 1.25 * Math.pow(t, 0.9) * lift, Math.pow((S * 2.2) / Math.max(v.skirt.x, 0.1), 0.8));
+        v.shape.set((o.mush ? 0.42 : 0.50) / S, amp, 4.4 / a, old * 1.05 + (1 - smokeK) * smooth((t - 0.8) / 1.6) * 1.3);
+        v.dens = ((o.dens || 5.2) / S) * (1 - 0.72 * old);
+        const ht = keys(HE, o.mush ? t : t * (o.cool || 1)) * hk;
+        v.heat.set(ht, ht * (o.mush ? 0.85 : 0.75), 0.5 * hk * Math.exp(-t * 3.2));
+        head.set(O.x, O.y + h, O.z);
+        v.fireP.set(0, Math.max(0.6 * S, h * 0.72), 0);
+        v.fireC.copy(lcol).multiplyScalar(I * 0.07);
+        sm.x = O.x; sm.y = O.y + h; sm.z = O.z; sm.r = ring + a; sm.k = 0.72 * smooth(t / 0.5) * (1 - old) * smokeK;
+        return head;
+      },
+    };
+  }
+
   /** Branco em intensidade k (para rampas); ONE é constante para uso por quadro */
   const WHITE = (k) => C('#ffffff', k);
   const ONE = V(1, 1, 1);
@@ -75,49 +145,7 @@
     const { origin: O, r, tex, reduced, stage, camera } = ctx;
     const d = V();
 
-    const smoke = T.particles({
-      count: 110, texture: tex.puff, atlas: true, order: 3,
-      colors: [C('#5a3a26', 1.0), C('#2d2622', 0.5), C('#201e1d', 0.42), C('#1c1c1d', 0.4), C('#18191b', 0.38)],
-      stops: [0.12, 0.4, 0.75], alpha: [0.08, 0.55, 0.74, 0], occ: [0.0, 0.08, 1.0],
-      sizeEase: 1.6, turb: [0.7, 0.55], lit: 0.45, ground: [O.y, 0.45],
-      spawn(i, p) {
-        r.disk(d, 0.7);
-        p.x = O.x + d.x; p.y = O.y + 0.3 + r() * 0.6; p.z = O.z + d.z;
-        p.vx = d.x * 0.9 + r.range(-0.3, 0.3); p.vy = r.range(1.3, 3.0); p.vz = d.z * 0.9 + r.range(-0.3, 0.3);
-        p.drag = 0.55; p.ay = 0.35; p.delay = 0.12 + Math.pow(r(), 1.4) * 2.4; p.life = r.range(4.5, 7.5);
-        p.s0 = r.range(0.7, 1.1); p.s1 = r.range(2.8, 4.4); p.rot = r() * 6.28; p.spin = r.range(-0.3, 0.3);
-      },
-    });
-    const dust = T.particles({
-      count: 64, texture: tex.puff, atlas: true, order: 2,
-      colors: [C('#9a7a5c', 1.1), C('#5d4d3e', 0.75), C('#3a342e', 0.55), C('#2c2a28', 0.45), C('#232323', 0.4)],
-      stops: [0.1, 0.35, 0.7], alpha: [0.05, 0.4, 0.28, 0], occ: [0.0, 0.1, 0.85],
-      sizeEase: 2, turb: [0.3, 0.8], lit: 0.8, ground: [O.y, 0.25],
-      spawn(i, p, n) {
-        const a = (i / n) * Math.PI * 2 + r() * 0.2;
-        const cx = Math.cos(a);
-        const cz = Math.sin(a);
-        const sp = r.range(6, 9.5);
-        p.x = O.x + cx * 0.5; p.y = O.y + 0.12; p.z = O.z + cz * 0.5;
-        p.vx = cx * sp; p.vy = r.range(0.2, 0.8); p.vz = cz * sp;
-        p.drag = 1.7; p.ay = 0.25; p.delay = 0.03 + r() * 0.08; p.life = r.range(1.8, 3.4);
-        p.s0 = r.range(0.4, 0.6); p.s1 = r.range(1.6, 2.4); p.rot = r() * 6.28; p.spin = r.range(-0.5, 0.5);
-      },
-    });
-    const fire = T.particles({
-      count: 84, texture: tex.puff, atlas: true, order: 4,
-      colors: [C('#fff2d6', 7), C('#ffb14a', 3.2), C('#ff5a1a', 1.4), C('#2a1d17', 0.9), C('#161413', 0.8)],
-      stops: [0.1, 0.28, 0.55], alpha: [0.03, 0.55, 0.95, 0], occ: [0.1, 0.4, 0.95],
-      sizeEase: 2.2, turb: [0.25, 1.4], lit: 0.5, ground: [O.y, 0.35],
-      spawn(i, p) {
-        r.hemi(d, 0.05, 1.45);
-        const sp = r.range(2.2, 6.5);
-        p.x = O.x + d.x * 0.25; p.y = O.y + 0.15 + d.y * 0.25; p.z = O.z + d.z * 0.25;
-        p.vx = d.x * sp; p.vy = d.y * sp + 1.2; p.vz = d.z * sp;
-        p.drag = 2.8; p.ay = 1.4; p.delay = r() * 0.12; p.life = r.range(1.7, 3.2);
-        p.s0 = r.range(0.35, 0.7); p.s1 = r.range(1.7, 2.7); p.rot = r() * 6.28; p.spin = r.range(-0.7, 0.7);
-      },
-    });
+    const vol = blastVolume(ctx, T, { S: 1.25, life: 9.4 });
     const embers = T.particles({
       count: 180, texture: tex.glow, order: 5,
       colors: [C('#ffd08a', 9), C('#ff9a3c', 7), C('#ff5a1e', 4), C('#c02a0a', 2), C('#400a00', 0.5)],
@@ -154,7 +182,6 @@
     const center = V(O.x, O.y + 0.6, O.z);
     const lpos = V();
     const lcol = V();
-    const litc = V();
     const LCOL = [[0, C('#fff6e8')], [0.25, C('#ffc27a')], [1.2, C('#ff8a3a')], [4, C('#ff5a1c')], [7, C('#b3300c')]];
     const LI = [[0, 0], [0.05, 30], [0.3, 16], [0.8, 10], [2.5, 6], [5.5, 2], [8, 0]];
     const WAVE = C('#ffb676');
@@ -180,12 +207,12 @@
         colorKeys(lcol, LCOL, t);
         lpos.set(O.x, O.y + 1.0 + Math.min(t, 3) * 0.45, O.z);
         stage.light(0, lpos, lcol, I, 6);
-        litc.copy(lcol).multiplyScalar(I * 0.06);
-        fire.light(lpos, litc); smoke.light(lpos, litc); dust.light(lpos, litc);
+        vol.update(t, lcol, I);
+        f.smoke = vol.smoke;
 
         const fl = envelope(t, 0.045, 0.14);
         const fs = 2.5 + 7.5 * easeOutCubic(t / 0.3);
-        flash.set(center, fs, fs, 9 * fl, FLASHC);
+        flash.set(center, fs, fs, 6 * fl, FLASHC);
         streak.set(center, 16 * (0.6 + 0.4 * easeOutCubic(t / 0.3)), 0.3, 3 * envelope(t, 0.05, 0.3), STREAKC);
         const dt01 = clamp01(t / 0.75);
         dome.set(O, 5.0 * easeOutCubic(dt01), 0.5 * Math.pow(1 - dt01, 2), t);
@@ -256,49 +283,7 @@
       },
     });
 
-    const dustWall = T.particles({
-      count: 110, texture: tex.puff, atlas: true, order: 2,
-      colors: [C('#b08a62', 1.4), C('#6b5642', 0.8), C('#3d342c', 0.55), C('#2c2926', 0.45), C('#232222', 0.4)],
-      stops: [0.1, 0.35, 0.7], alpha: [0.05, 0.45, 0.5, 0], occ: [0.0, 0.1, 0.92],
-      sizeEase: 2, turb: [0.45, 0.7], lit: 0.7, ground: [O.y, 0.3],
-      spawn(i, p, n) {
-        const a = (i / n) * Math.PI * 2 + r() * 0.3;
-        const cx = Math.cos(a);
-        const cz = Math.sin(a);
-        const sp = r.range(5, 10);
-        p.x = O.x + cx * 0.6; p.y = O.y + 0.15; p.z = O.z + cz * 0.6;
-        p.vx = cx * sp; p.vy = r.range(0.4, 1.6); p.vz = cz * sp;
-        p.drag = 1.1; p.ay = 0.35; p.delay = 0.05 + r() * 0.25; p.life = r.range(3, 6);
-        p.s0 = r.range(0.6, 0.9); p.s1 = r.range(2.8, 3.8); p.rot = r() * 6.28; p.spin = r.range(-0.4, 0.4);
-      },
-    });
-    const dustCol = T.particles({
-      count: 90, texture: tex.puff, atlas: true, order: 3,
-      colors: [C('#c47a40', 1.6), C('#5b4838', 0.7), C('#3a322c', 0.5), C('#2b2826', 0.45), C('#222222', 0.4)],
-      stops: [0.1, 0.35, 0.7], alpha: [0.06, 0.5, 0.55, 0], occ: [0.0, 0.1, 0.95],
-      sizeEase: 1.7, turb: [0.6, 0.55], lit: 1.1, ground: [O.y, 0.4],
-      spawn(i, p) {
-        r.disk(d, 0.9);
-        p.x = O.x + d.x; p.y = O.y + 0.3; p.z = O.z + d.z;
-        p.vx = d.x * 1.2; p.vy = r.range(1.5, 4.2); p.vz = d.z * 1.2;
-        p.drag = 0.7; p.ay = 0.2; p.delay = 0.05 + Math.pow(r(), 1.5) * 1.6; p.life = r.range(5, 8);
-        p.s0 = r.range(0.8, 1.2); p.s1 = r.range(3.2, 4.6); p.rot = r() * 6.28; p.spin = r.range(-0.3, 0.3);
-      },
-    });
-    const rocks = T.particles({
-      count: 70, texture: tex.puff, atlas: true, order: 4,
-      colors: [C('#ff9a4a', 2), C('#5a2a14', 0.6), C('#1a1512', 0.35), C('#141210', 0.3), C('#121110', 0.3)],
-      stops: [0.08, 0.3, 0.7], alpha: [0.02, 0.8, 1, 0], occ: [0.0, 0.05, 0.95],
-      sizeEase: 1, lit: 0.6, ground: [O.y - 0.05, 0.08],
-      spawn(i, p) {
-        r.hemi(d, 0.6, 1.4);
-        const sp = r.range(5, 10);
-        p.x = O.x; p.y = O.y + 0.3; p.z = O.z;
-        p.vx = d.x * sp; p.vy = d.y * sp; p.vz = d.z * sp;
-        p.drag = 0.45; p.ay = -10; p.delay = r() * 0.1; p.life = r.range(1.5, 3.0);
-        p.s0 = r.range(0.1, 0.24); p.s1 = p.s0 * 0.9; p.rot = r() * 6.28; p.spin = r.range(-6, 6);
-      },
-    });
+    const vol = blastVolume(ctx, T, { S: 1.35, lift: 0.85, life: 9.8, cool: 1.25, albedo: V(0.17, 0.125, 0.09), dust: V(0.34, 0.24, 0.16), skirt: 1.25 });
     const ejecta = T.particles({
       count: 380, texture: tex.spark, streak: true, stretch: 0.075, order: 6,
       colors: [C('#fffaf0', 6), C('#ffc870', 4), C('#ff6a1e', 2.2), C('#9a2406', 0.9), C('#250600', 0.15)],
@@ -324,7 +309,6 @@
 
     const center = V(O.x, O.y + 0.5, O.z);
     const lcol = V();
-    const litc = V();
     const lpos = V();
     const a2 = V();
     const b2 = V();
@@ -349,6 +333,7 @@
         T.tick(t);
         const f = T.frame;
         f.flash = 0; f.shake = 0; f.dim = 1;
+        if (t < 0) vol.update(t, lcol, 0);
         if (t < -PRE) return f;
         if (t < 0) {
           const s = (t + PRE) / PRE;
@@ -371,8 +356,8 @@
         colorKeys(lcol, LCOL, t);
         lpos.set(O.x, O.y + 0.9 + Math.min(t, 3) * 0.3, O.z);
         stage.light(0, lpos, lcol, I, 6);
-        litc.copy(lcol).multiplyScalar(I * 0.05);
-        dustWall.light(lpos, litc); dustCol.light(lpos, litc); rocks.light(lpos, litc);
+        vol.update(t, lcol, I);
+        f.smoke = vol.smoke;
 
         const fl = envelope(t, 0.04, 0.16);
         const fs = 3 + 9 * easeOutCubic(t / 0.3);
@@ -610,7 +595,7 @@
       },
     });
     const nebula = T.particles({
-      count: 420, texture: tex.puff, atlas: true, order: 4, origin: Cc,
+      count: 70, texture: tex.puff, atlas: true, order: 4, origin: Cc,
       colors: [WHITE(1.9), WHITE(1.1), WHITE(0.7), WHITE(0.36), WHITE(0.05)],
       stops: [0.08, 0.35, 0.7], alpha: [0.04, 0.5, 0.3, 0], occ: [0.3, 0.9, 0.12], colorMix: 1,
       sizeEase: 1.6, turb: [0.35, 0.6], ground: [O.y, 0.5],
@@ -677,6 +662,9 @@
       },
     });
 
+    // nebulosa volumétrica: casca que se expande e se desfaz em filamentos
+    const gas = T.add(new B.Volume({ origin: O, rng: r, core: C('#f4e6ff'), mid: C('#ff3fc4'), dust: C('#2fe0d0'), albedo: V(0.09, 0.05, 0.14) }));
+    gas.iris = 1;
     const core = T.add(new P.Glow({ tex: tex.glow, order: 12 }));
     const coreHalo = T.add(new P.Glow({ tex: tex.glow, order: 12 }));
     const flash = T.add(new P.Glow({ tex: tex.glow, order: 12 }));
@@ -702,6 +690,7 @@
         T.tick(t);
         const f = T.frame;
         f.flash = 0; f.shake = 0; f.dim = 1;
+        if (t < 0) gas.hide();
         if (t < -PRE) return f;
         if (t < 0) {
           const s = (t + PRE) / PRE;
@@ -714,6 +703,18 @@
           stage.dim = f.dim;
           return f;
         }
+        const gx = 1 - Math.exp(-t / 1.7);
+        const ga = 0.3 + 1.5 * (1 - Math.exp(-t / 0.18)) + 2.3 * gx;
+        const go = smooth((t - 3.2) / (DUR - 3.6));
+        gas.show();
+        gas.cap.set(2.4 + 0.5 * gx, 0.9 * gx, ga, 0.92);
+        gas.grow = Math.pow(1.6 / ga, 0.8);
+        gas.move.set(0.5 * gx, 0, 1);
+        gas.shape.set(0.34, ga * 0.95, 3.4 / ga, 0.12 + 0.95 * go);
+        gas.dens = 2.6 * (1 - 0.7 * go);
+        gas.heat.set(keys([[0, 2.1], [0.6, 1.5], [2, 1.2], [6, 0.95], [DUR, 0.5]], t), 0, 0);
+        gas.fireP.set(0, 2.4, 0);
+        gas.fireC.copy(lcol).multiplyScalar(0.5);
         const endFade = 1 - smooth((t - (DUR - 1.6)) / 1.5);
         const fl = envelope(t, 0.05, 0.2);
         const fs = 3 + 11 * easeOutCubic(t / 0.35);
@@ -1065,7 +1066,7 @@
       id: p.id, code: p.code || 'MEU', name: p.name || 'Meu efeito', custom: true, params: p,
       desc: pw >= 0.2 ? `Efeito criado por você · potência ${info.nome.toLowerCase()} (×${info.m}).` : 'Efeito criado por você no editor.',
       swatch: [p.core, p.mid, p.smoke],
-      aimY: (0.8 + p.height * 3 * S0) * G, frameK: (0.85 + 0.35 * S0) * Math.pow(G, 0.92),
+      aimY: (0.8 + p.height * 3 * S0) * Math.pow(G, 0.78), frameK: (0.85 + 0.35 * S0) * Math.pow(G, 0.82),
       craterK: p.wave * (0.3 + 0.9 * p.size) + pw * (0.8 + 6 * pw),
       power: pw,
       build: (ctx) => buildCustom(ctx, p, S, lift, pw),
@@ -1077,37 +1078,14 @@
     const { origin: O, r, tex, reduced, stage, camera } = ctx;
     const d = V();
     const n = (k) => Math.round(k * (1 + 1.6 * pw));
-    const lit = [];
-    if (p.smokeAmt > 0.02) {
-      lit.push(T.particles({
-        count: n(20 + 130 * p.smokeAmt), texture: tex.puff, atlas: true, order: 3,
-        colors: [C(p.mid, 1), C(p.smoke, 0.55), C(p.smoke, 0.45), C(p.smoke, 0.42), C(p.smoke, 0.4)],
-        stops: [0.12, 0.4, 0.75], alpha: [0.08, 0.55, 0.72, 0], occ: [0, 0.08, 1],
-        sizeEase: 1.6, turb: [0.6, 0.55], lit: 0.45, ground: [O.y, 0.45],
-        spawn(i, q) {
-          r.disk(d, 0.6 * S);
-          q.x = O.x + d.x; q.y = O.y + 0.3; q.z = O.z + d.z;
-          q.vx = d.x * 0.8; q.vy = r.range(0.8, 1.8) * lift; q.vz = d.z * 0.8;
-          q.drag = 0.55; q.ay = 0.3; q.delay = 0.12 + Math.pow(r(), 1.4) * 2.4; q.life = r.range(4.5, 7.5);
-          q.s0 = r.range(0.6, 1) * S; q.s1 = r.range(2.4, 3.8) * S; q.rot = r() * 6.28; q.spin = r.range(-0.3, 0.3);
-        },
-      }));
-    }
+    const fume = C(p.smoke, 1.6);
+    const volS = 1.15 * S * (0.75 + 0.25 * p.fire) * (1 - 0.42 * pw);
+    const vol = p.smokeAmt > 0.02 || p.fire > 0.02 ? blastVolume(ctx, T, {
+      S: volS, lift: (0.7 + 0.9 * p.height) * (1 - 0.42 * pw), life: 5 + 4.5 * Math.max(p.smokeAmt, 0.3) + 4 * pw - 0.1,
+      heat: 0.35 + 0.85 * p.fire, smoke: 0.15 + 0.85 * p.smokeAmt, stem: p.height > 0.15 ? 1 : 0, skirt: p.wave > 0.1 ? 0.5 + 0.6 * p.wave : 0,
+      cool: 1.2 - 0.55 * pw, core: C(p.core), mid: C(p.mid), albedo: V(0.03, 0.03, 0.03).add(fume), mush: pw > 0.4 && p.height > 0.45,
+    }) : null;
     if (p.fire > 0.02) {
-      lit.push(T.particles({
-        count: n(20 + 100 * p.fire), texture: tex.puff, atlas: true, order: 4,
-        colors: [C(p.core, 7), C(p.mid, 3.2), C(p.mid, 1.2), C(p.smoke, 0.9), C(p.smoke, 0.8)],
-        stops: [0.1, 0.28, 0.55], alpha: [0.03, 0.55, 0.95, 0], occ: [0.1, 0.4, 0.95],
-        sizeEase: 2.2, turb: [0.25, 1.4], lit: 0.5, ground: [O.y, 0.35],
-        spawn(i, q) {
-          r.hemi(d, 0.05, 1.45);
-          const sp = r.range(2.2, 6.5) * S;
-          q.x = O.x + d.x * 0.25; q.y = O.y + 0.15; q.z = O.z + d.z * 0.25;
-          q.vx = d.x * sp; q.vy = d.y * sp + 1.2 * lift; q.vz = d.z * sp;
-          q.drag = 2.8; q.ay = 1.4 * lift; q.delay = r() * 0.12; q.life = r.range(1.7, 3.2);
-          q.s0 = r.range(0.35, 0.7) * S; q.s1 = r.range(1.7, 2.7) * S; q.rot = r() * 6.28; q.spin = r.range(-0.7, 0.7);
-        },
-      }));
       T.particles({
         count: n(160 * p.fire), texture: tex.glow, order: 5,
         colors: [C(p.core, 8), C(p.mid, 6), C(p.mid, 3.5), C(p.mid, 1.5), C(p.smoke, 0.3)],
@@ -1136,22 +1114,6 @@
         },
       });
     }
-    if (p.wave > 0.02) {
-      lit.push(T.particles({
-        count: n(70 * p.wave), texture: tex.puff, atlas: true, order: 2,
-        colors: [C('#9a7a5c', 1.1), C('#5d4d3e', 0.75), C('#3a342e', 0.55), C('#2c2a28', 0.45), C('#232323', 0.4)],
-        stops: [0.1, 0.35, 0.7], alpha: [0.05, 0.4, 0.28, 0], occ: [0, 0.1, 0.85],
-        sizeEase: 2, turb: [0.3, 0.8], lit: 0.8, ground: [O.y, 0.25],
-        spawn(i, q, cnt) {
-          const a = (i / cnt) * Math.PI * 2 + r() * 0.2;
-          const sp = r.range(6, 9.5) * S;
-          q.x = O.x + Math.cos(a) * 0.5; q.y = O.y + 0.12; q.z = O.z + Math.sin(a) * 0.5;
-          q.vx = Math.cos(a) * sp; q.vy = r.range(0.2, 0.8); q.vz = Math.sin(a) * sp;
-          q.drag = 1.7; q.ay = 0.25; q.delay = 0.03 + r() * 0.08; q.life = r.range(1.8, 3.4);
-          q.s0 = r.range(0.4, 0.6) * S; q.s1 = r.range(1.6, 2.4) * S; q.rot = r() * 6.28;
-        },
-      }));
-    }
     const flash = T.add(new P.Glow({ tex: tex.glow, order: 12 }));
     const streak = T.add(new P.Glow({ tex: tex.glow, order: 12 }));
     const dome = p.wave > 0.3 ? T.add(new P.Dome({ tex: tex.noise, colorA: C(p.core, 1.3), colorB: C(p.mid, 0.7), noise: 0.35, core: 0.02, power: 4 })) : null;
@@ -1159,10 +1121,9 @@
     const center = V(O.x, O.y + 0.6 * S, O.z);
     const lpos = V();
     const lcol = V();
-    const litc = V();
     const CORE = C(p.core);
     const MID = C(p.mid);
-    const peak = (12 + 30 * Math.max(p.flash, p.fire)) * (1 + 3 * pw);
+    const peak = (12 + 30 * Math.max(p.flash, p.fire)) * (1 + 0.7 * pw);
     // potência alta: cubos em brasa, coluna de luz até o céu e anel de choque horizontal
     const pixels = pw > 0.2 && B.VoxelBurst ? T.add(new B.VoxelBurst({
       count: Math.round((300 + 2200 * pw) * Math.max(0.35, ctx.q)), rng: r, ground: O.y,
@@ -1199,7 +1160,7 @@
         const f = T.frame;
         f.flash = 0; f.shake = 0; f.dim = 1;
         if (pixels) pixels.update(t);
-        if (t < 0) { flash.hide(); streak.hide(); if (dome) dome.hide(); if (flare) flare.hide(); if (pillar) pillar.hide(); if (shock) shock.hide(); return f; }
+        if (t < 0) { if (vol) vol.v.hide(); flash.hide(); streak.hide(); if (dome) dome.hide(); if (flare) flare.hide(); if (pillar) pillar.hide(); if (shock) shock.hide(); return f; }
         if (pillar) pillar.set(O, UPV, 60 * pw * easeOutCubic(clamp01(t / 0.6)), 0.6 * S * 0.4, 0.15 * S, 4 * envelope(t, 0.08, 3.5), CORE);
         if (shock) {
           const st = clamp01(t / 2.2);
@@ -1209,12 +1170,11 @@
         lcol.copy(CORE).lerp(MID, smooth(t / 1.2));
         lpos.set(O.x, O.y + 1 + Math.min(t, 3) * 0.4 * lift, O.z);
         stage.light(0, lpos, lcol, I, 5 + 2 * S);
-        if (pw > 0.2) stage.light(1, V(O.x, O.y + 6 * S * 0.3, O.z), CORE, I * 0.6 * pw, 8 + 4 * S);
-        litc.copy(lcol).multiplyScalar(I * 0.05);
-        for (const s of lit) s.light(lpos, litc);
+        if (pw > 0.2) stage.light(1, V(O.x, O.y + 6 * S * 0.3, O.z), CORE, I * 0.35 * pw, 8 + 2 * S);
+        if (vol) { vol.update(t, lcol, I); f.smoke = vol.smoke; }
         const fl = envelope(t, 0.045, 0.14);
         const fs = (2.5 + 7.5 * easeOutCubic(t / 0.3)) * S;
-        flash.set(center, fs, fs, 10 * p.flash * fl, CORE);
+        flash.set(center, fs, fs, 6.5 * p.flash * fl, CORE);
         streak.set(center, 16 * S, 0.3, 3 * p.flash * envelope(t, 0.05, 0.3), CORE);
         if (dome) {
           const dt01 = clamp01(t / 0.75);
@@ -1294,7 +1254,7 @@
   B.makeCustomEffect = makeCustom;
   B.CUSTOM_DEFAULTS = CUSTOM_DEFAULTS;
   B.powerInfo = powerInfo;
-  B.fxKit = { Take, V, C, colorKeys };
+  B.fxKit = { Take, V, C, colorKeys, blastVolume };
 
   // =====================================================================
   // FX-12 · Nuclear (visual de cinema, sem escala nem cálculo real)
@@ -1303,49 +1263,7 @@
     const T = new Take(ctx);
     const { origin: O, r, tex, reduced, stage, camera } = ctx;
     const d = V();
-    const fireC = [C('#fffbe8', 7), C('#ffc060', 3.4), C('#ff6a1e', 1.6), C('#4a2c20', 0.8), C('#2e2826', 0.62)];
-    const stem = T.particles({
-      count: 140, texture: tex.puff, atlas: true, order: 3,
-      colors: [C('#ffb060', 3.2), C('#a0421a', 1.2), C('#40302a', 0.62), C('#302a28', 0.52), C('#262424', 0.46)],
-      stops: [0.08, 0.25, 0.6], alpha: [0.05, 0.6, 0.8, 0], occ: [0.05, 0.3, 0.95],
-      sizeEase: 1.5, turb: [0.3, 0.7], lit: 0.8, ground: [O.y, 0.4],
-      spawn(i, p) {
-        r.disk(d, 0.5);
-        p.x = O.x + d.x; p.y = O.y + 0.2; p.z = O.z + d.z;
-        p.vx = d.x * 0.2; p.vy = r.range(2, 4); p.vz = d.z * 0.2;
-        p.drag = 0.36; p.ay = 0.1; p.delay = 0.2 + r() * 3.5; p.life = r.range(5, 7);
-        p.s0 = r.range(0.45, 0.65); p.s1 = r.range(1.2, 1.8); p.rot = r() * 6.28; p.spin = r.range(-0.4, 0.4);
-      },
-    });
-    // capa em anel (toro) que sobe e rola para fora: a forma de cogumelo
-    const cap = T.particles({
-      count: 220, texture: tex.puff, atlas: true, order: 4, swirl: 0.8,
-      colors: fireC, stops: [0.07, 0.2, 0.42], alpha: [0.03, 0.72, 0.9, 0], occ: [0.07, 0.3, 0.97],
-      sizeEase: 1.6, turb: [0.35, 0.7], lit: 0.7, ground: [O.y, 0.4],
-      spawn(i, p) {
-        const a = r() * Math.PI * 2;
-        const ring = r.range(0.3, 1);
-        p.x = O.x + Math.cos(a) * ring * 0.5; p.y = O.y + 0.4 + r() * 0.3; p.z = O.z + Math.sin(a) * ring * 0.5;
-        const out = r.range(0.8, 2.8) * ring;
-        p.vx = Math.cos(a) * out; p.vy = r.range(5, 6.5) - ring * 0.8; p.vz = Math.sin(a) * out;
-        p.drag = 0.55; p.ay = 0.22; p.delay = r() * 0.2; p.life = r.range(8, 11);
-        p.s0 = r.range(0.7, 1.1); p.s1 = r.range(2.6, 3.8); p.rot = r() * 6.28; p.spin = r.range(-0.3, 0.3);
-      },
-    });
-    const skirt = T.particles({
-      count: 90, texture: tex.puff, atlas: true, order: 2,
-      colors: [C('#b09070', 1.2), C('#6d5a48', 0.8), C('#40382f', 0.58), C('#302c28', 0.48), C('#262525', 0.42)],
-      stops: [0.1, 0.35, 0.7], alpha: [0.05, 0.4, 0.4, 0], occ: [0, 0.1, 0.9],
-      sizeEase: 2, turb: [0.4, 0.7], lit: 0.7, ground: [O.y, 0.3],
-      spawn(i, p, n) {
-        const a = (i / n) * Math.PI * 2 + r() * 0.2;
-        const sp = r.range(8, 12);
-        p.x = O.x + Math.cos(a) * 0.6; p.y = O.y + 0.15; p.z = O.z + Math.sin(a) * 0.6;
-        p.vx = Math.cos(a) * sp; p.vy = r.range(0.3, 1.2); p.vz = Math.sin(a) * sp;
-        p.drag = 1.3; p.ay = 0.25; p.delay = 0.12 + r() * 0.15; p.life = r.range(3, 5);
-        p.s0 = r.range(0.6, 0.9); p.s1 = r.range(2.6, 3.4); p.rot = r() * 6.28;
-      },
-    });
+    const vol = blastVolume(ctx, T, { S: 1.75, mush: true, life: 13, albedo: V(0.12, 0.102, 0.09), dust: V(0.33, 0.25, 0.18) });
     T.particles({
       count: 260, texture: tex.spark, streak: true, stretch: 0.07, order: 6,
       colors: [C('#fffaf0', 6), C('#ffd08a', 4), C('#ff7020', 2.2), C('#b02a08', 0.9), C('#300800', 0.15)],
@@ -1371,7 +1289,6 @@
     const ringC = V();
     const lpos = V();
     const lcol = V();
-    const litc = V();
     const WH = C('#ffffff');
     const LCOL = [[0, C('#ffffff')], [0.8, C('#ffe2a8')], [2.5, C('#ff9a4a')], [6, C('#ff5a1c')], [11, C('#8a2808')]];
     const LI = [[0, 0], [0.08, 42], [1, 24], [3, 12], [7, 4], [12, 0]];
@@ -1389,27 +1306,26 @@
         T.tick(t);
         const f = T.frame;
         f.flash = 0; f.shake = 0; f.dim = 1;
-        if (t < 0) { flash.hide(); streak.hide(); ball.hide(); wilson.hide(); ring.hide(); if (flare) flare.hide(); return f; }
+        if (t < 0) { vol.v.hide(); flash.hide(); streak.hide(); ball.hide(); wilson.hide(); ring.hide(); if (flare) flare.hide(); return f; }
         const I = keys(LI, t) * (1 + 0.12 * noise1(t * 5));
         colorKeys(lcol, LCOL, t);
-        const rise = O.y + 1.2 + Math.min(t, 7) * 1.05;
-        lpos.set(O.x, rise, O.z);
+        const head = vol.update(t, lcol, I);
+        lpos.copy(head);
+        f.smoke = vol.smoke;
         stage.light(0, lpos, lcol, I, 9);
         stage.light(1, center, lcol, I * 0.5 * Math.exp(-t * 0.4), 6);
-        litc.copy(lcol).multiplyScalar(I * 0.05);
-        cap.light(lpos, litc); stem.light(lpos, litc); skirt.light(lpos, litc);
         const fl = envelope(t, 0.08, 0.7);
         const fs = 5 + 12 * easeOutCubic(t / 0.8);
-        flash.set(center, fs, fs, 11 * fl, WH);
+        flash.set(center, fs, fs, 7 * fl, WH);
         streak.set(center, 34, 0.4, 3.5 * envelope(t, 0.08, 1), WH);
         // bola de fogo brilhante que sobe e escurece
-        ballC.set(O.x, O.y + 0.9 + Math.min(t, 5) * 1.1, O.z);
+        ballC.copy(head);
         const bs = 2 + 1.6 * easeOutCubic(t / 1.2);
-        ball.set(ballC, bs, bs, 6 * Math.exp(-t * 0.55), lcol);
+        ball.set(ballC, bs * 2.2, bs * 2.2, 1.5 * Math.exp(-t * 0.9), lcol);
         const w = clamp01((t - 0.25) / 1.3);
         wilson.set(center, 8.5 * easeOutCubic(w), 0.6 * Math.pow(1 - w, 1.6) * (t > 0.25 ? 1 : 0), t);
         const wr = clamp01((t - 1.2) / 2.2);
-        ringC.set(O.x, O.y + 4.5 + wr * 2, O.z);
+        ringC.set(O.x, head.y - 0.6, O.z);
         ring.set(ringC, 7 * easeOutCubic(wr), 0.05, 1.1 * Math.pow(1 - wr, 1.5) * (t > 1.2 ? 1 : 0), WH, flat, 0.12);
         const wt = clamp01(t / 3.4);
         stage.wave(0, O.x, O.z, 18 * easeOutCubic(wt), 3 * Math.pow(1 - wt, 1.5), 0.3 + 1 * wt, lcol);
@@ -1434,47 +1350,7 @@
     const T = new Take(ctx);
     const { origin: O, r, tex, reduced, stage, camera } = ctx;
     const d = V();
-    const stem = T.particles({
-      count: 110, texture: tex.puff, atlas: true, order: 3,
-      colors: [C('#ffb060', 3), C('#a0421a', 1.1), C('#3a2c26', 0.6), C('#2c2826', 0.5), C('#242323', 0.45)],
-      stops: [0.08, 0.25, 0.6], alpha: [0.05, 0.6, 0.75, 0], occ: [0.05, 0.3, 0.95],
-      sizeEase: 1.5, turb: [0.35, 0.7], lit: 0.7, ground: [O.y, 0.4],
-      spawn(i, p) {
-        r.disk(d, 0.45);
-        p.x = O.x + d.x; p.y = O.y + 0.2; p.z = O.z + d.z;
-        p.vx = d.x * 0.3; p.vy = r.range(1.6, 3.4); p.vz = d.z * 0.3;
-        p.drag = 0.38; p.ay = 0.1; p.delay = 0.15 + r() * 3.2; p.life = r.range(4, 6);
-        p.s0 = r.range(0.4, 0.6); p.s1 = r.range(1.1, 1.6); p.rot = r() * 6.28; p.spin = r.range(-0.4, 0.4);
-      },
-    });
-    const cap = T.particles({
-      count: 150, texture: tex.puff, atlas: true, order: 4,
-      colors: [C('#fff2d6', 6), C('#ffb14a', 3), C('#e0501a', 1.3), C('#3a2a22', 0.8), C('#2a2624', 0.6)],
-      stops: [0.08, 0.22, 0.45], alpha: [0.03, 0.7, 0.85, 0], occ: [0.08, 0.35, 0.95],
-      sizeEase: 1.6, turb: [0.4, 0.8], lit: 0.6, ground: [O.y, 0.4],
-      spawn(i, p) {
-        const a = r() * Math.PI * 2;
-        const out = r.range(0.6, 2.4);
-        p.x = O.x + Math.cos(a) * 0.4; p.y = O.y + 0.4; p.z = O.z + Math.sin(a) * 0.4;
-        p.vx = Math.cos(a) * out; p.vy = r.range(4.2, 5.6); p.vz = Math.sin(a) * out;
-        p.drag = 0.55; p.ay = 0.2; p.delay = r() * 0.25; p.life = r.range(7, 10);
-        p.s0 = r.range(0.6, 1.0); p.s1 = r.range(2.4, 3.6); p.rot = r() * 6.28; p.spin = r.range(-0.3, 0.3);
-      },
-    });
-    const dust = T.particles({
-      count: 70, texture: tex.puff, atlas: true, order: 2,
-      colors: [C('#9a7a5c', 1.1), C('#5d4d3e', 0.75), C('#3a342e', 0.55), C('#2c2a28', 0.45), C('#232323', 0.4)],
-      stops: [0.1, 0.35, 0.7], alpha: [0.05, 0.4, 0.3, 0], occ: [0.0, 0.1, 0.85],
-      sizeEase: 2, turb: [0.3, 0.8], lit: 0.6, ground: [O.y, 0.25],
-      spawn(i, p, n) {
-        const a = (i / n) * Math.PI * 2 + r() * 0.2;
-        const sp = r.range(7, 11);
-        p.x = O.x + Math.cos(a) * 0.6; p.y = O.y + 0.12; p.z = O.z + Math.sin(a) * 0.6;
-        p.vx = Math.cos(a) * sp; p.vy = r.range(0.2, 0.7); p.vz = Math.sin(a) * sp;
-        p.drag = 1.5; p.ay = 0.2; p.delay = 0.1 + r() * 0.1; p.life = r.range(2.5, 4);
-        p.s0 = r.range(0.5, 0.7); p.s1 = r.range(2, 2.8); p.rot = r() * 6.28;
-      },
-    });
+    const vol = blastVolume(ctx, T, { S: 1.4, mush: true, lift: 1.15, life: 11.8, heat: 1.12, mid: C('#ff8a1e'), core: C('#ffeab0') });
     const flash = T.add(new P.Glow({ tex: tex.glow, order: 12 }));
     const streak = T.add(new P.Glow({ tex: tex.glow, order: 12 }));
     const ring = T.add(new P.Ring({ camera, billboard: false, order: 9 }));
@@ -1484,7 +1360,6 @@
     const ringC = V();
     const lpos = V();
     const lcol = V();
-    const litc = V();
     const WHITEY = C('#fffbe8');
     const LCOL = [[0, C('#fffbe8')], [1, C('#ffd08a')], [3, C('#ff8a3a')], [8, C('#b3300c')]];
     const LI = [[0, 0], [0.08, 34], [1.2, 18], [3, 10], [7, 3], [11, 0]];
@@ -1499,13 +1374,12 @@
         T.tick(t);
         const f = T.frame;
         f.flash = 0; f.shake = 0; f.dim = 1;
-        if (t < 0) { flash.hide(); streak.hide(); ring.hide(); if (flare) flare.hide(); return f; }
+        if (t < 0) { vol.v.hide(); flash.hide(); streak.hide(); ring.hide(); if (flare) flare.hide(); return f; }
         const I = keys(LI, t) * (1 + 0.15 * noise1(t * 6));
         colorKeys(lcol, LCOL, t);
-        lpos.set(O.x, O.y + 1.5 + Math.min(t, 6) * 1.1, O.z);
+        lpos.copy(vol.update(t, lcol, I));
+        f.smoke = vol.smoke;
         stage.light(0, lpos, lcol, I, 8);
-        litc.copy(lcol).multiplyScalar(I * 0.05);
-        cap.light(lpos, litc); stem.light(lpos, litc); dust.light(lpos, litc);
         const fl = envelope(t, 0.08, 0.5);
         const fs = 4 + 8 * easeOutCubic(t / 0.6);
         flash.set(center, fs, fs, 10 * fl, WHITEY);
@@ -1854,33 +1728,7 @@
         p.s0 = r.range(0.6, 0.9); p.s1 = r.range(2, 2.8); p.rot = r() * 6.28; p.spin = r.range(-0.3, 0.3);
       },
     });
-    const fire = T.particles({
-      count: 140, texture: tex.puff, atlas: true, order: 4,
-      colors: [C('#fffbe8', 3.2), C('#ffb14a', 2.2), C('#ff5a1a', 1.2), C('#2a1d17', 0.9), C('#161413', 0.8)],
-      stops: [0.1, 0.28, 0.55], alpha: [0.03, 0.55, 0.95, 0], occ: [0.1, 0.4, 0.95],
-      sizeEase: 2, turb: [0.3, 1.2], lit: 0.4, ground: [O.y, 0.3],
-      spawn(i, p) {
-        r.disk(d, 4.5);
-        const dist = Math.hypot(d.x, d.z);
-        p.x = O.x + d.x; p.y = O.y + r.range(0.2, 1); p.z = O.z + d.z;
-        p.vx = d.x * 0.15; p.vy = r.range(1, 2.5); p.vz = d.z * 0.15;
-        p.drag = 1.5; p.ay = 1.2; p.delay = IGN + dist * 0.06 + r() * 0.05; p.life = r.range(1.2, 2.4);
-        p.s0 = r.range(0.5, 0.8); p.s1 = r.range(1.6, 2.2); p.rot = r() * 6.28; p.spin = r.range(-0.6, 0.6);
-      },
-    });
-    const smoke = T.particles({
-      count: 80, texture: tex.puff, atlas: true, order: 2,
-      colors: [C('#5a3a26', 0.9), C('#2d2622', 0.5), C('#201e1d', 0.42), C('#1c1c1d', 0.4), C('#18191b', 0.38)],
-      stops: [0.12, 0.4, 0.75], alpha: [0.08, 0.55, 0.65, 0], occ: [0, 0.08, 1],
-      sizeEase: 1.6, turb: [0.6, 0.5], lit: 0.5, ground: [O.y, 0.4],
-      spawn(i, p) {
-        r.disk(d, 4);
-        p.x = O.x + d.x; p.y = O.y + 0.6; p.z = O.z + d.z;
-        p.vy = r.range(1, 2); p.drag = 0.5; p.ay = 0.25;
-        p.delay = IGN + 0.4 + r() * 1; p.life = r.range(4, 7);
-        p.s0 = r.range(0.9, 1.2); p.s1 = r.range(2.6, 3.4); p.rot = r() * 6.28; p.spin = r.range(-0.3, 0.3);
-      },
-    });
+    const vol = blastVolume(ctx, T, { S: 1.5, low: true, life: 8, stem: 0, skirt: 0.7, cool: 0.95 });
     T.particles({
       count: 200, texture: tex.spark, streak: true, stretch: 0.07, order: 6,
       colors: [C('#fff4dc', 6), C('#ffc060', 4), C('#ff7020', 2.2), C('#b02a08', 0.9), C('#300800', 0.15)],
@@ -1902,7 +1750,6 @@
     const flare = reduced ? null : T.add(new P.LensFlare({ camera, glowTex: tex.glow, hexTex: tex.hex }));
     const center = V(O.x, O.y + 0.8, O.z);
     const lcol = V();
-    const litc = V();
     const LCOL = [[0, C('#fff6e8')], [0.5, C('#ffb060')], [3, C('#ff5a1c')], [7, C('#9a2808')]];
     const LI = [[0, 0], [0.06, 26], [0.5, 13], [2, 7], [5, 2], [8, 0]];
     const FLASHC = C('#fff0d8');
@@ -1920,12 +1767,12 @@
         const f = T.frame;
         f.flash = 0; f.shake = 0; f.dim = 1;
         const u = t - IGN;
-        if (u < 0) { flash.hide(); dome.hide(); if (flare) flare.hide(); return f; }
+        if (u < 0) { vol.v.hide(); flash.hide(); dome.hide(); if (flare) flare.hide(); return f; }
         const I = keys(LI, u) * (1 + 0.25 * noise1(u * 10));
         colorKeys(lcol, LCOL, u);
         stage.light(0, center, lcol, I, 7);
-        litc.copy(lcol).multiplyScalar(I * 0.05);
-        fire.light(center, litc); smoke.light(center, litc);
+        vol.update(u, lcol, I);
+        f.smoke = vol.smoke;
         const fs = 4 + 8 * easeOutCubic(u / 0.3);
         flash.set(center, fs, fs, 6 * envelope(u, 0.04, 0.16), FLASHC);
         const dt01 = clamp01(u / 0.8);

@@ -72,6 +72,15 @@ O Brasil é montado com cerca de 38 mil blocos no computador (16 mil no celular)
 
 **As crateras ficam salvas no navegador**: continuam lá ao recarregar a página. Explodir de novo no mesmo lugar **cava mais fundo**, inclusive abaixo do nível do mar, até um fundo máximo. Ao fim de cada tomada aparece quantos blocos de fundo a cratera tem. **Limpar** só tira o ponto; para apagar as crateras use o botão **Resetar mapa** (ao lado da lixeira, ou tecla `T`). A profundidade é **só visual**, proporcional à intensidade artística do efeito, e não representa nenhuma força real.
 
+## Imagem realista
+
+- **Fogo e fumaça volumétricos** (`js/volume.js`): a nuvem é calculada em 3D ponto a ponto, com fogo por dentro, fuligem por fora, sombra própria do sol e sombra projetada no chão. A forma é artística, sem física real.
+- **Terreno** (`js/env.js`, `js/map.js`, `js/planet.js`): cor por bioma (Amazônia, Cerrado, Caatinga, Mata Atlântica, Pampa, desertos, gelo), cadeias de montanhas, sombras do sol, oclusão nos vãos e estratos de terra nas crateras. Biomas e relevo são aproximados.
+- **Mar** com ondas, reflexo do céu e do sol, água rasa e espuma na costa; **nuvens e atmosfera** no globo.
+- **Hora do dia:** Dia, Entardecer ou Noite (botões ao lado de Mapa/Globo, ou tecla `H`). À noite aparecem luzes de cidade (distribuição inventada).
+- **Lente:** onda de choque que entorta a imagem, ar quente, raios de luz, exposição que se adapta ao clarão, lente gravitacional no buraco negro.
+- **Qualidade** (Ajustes): Auto, Ultra, Média ou Leve. Em Auto, o site reduz sozinho se ficar lento.
+
 ## Eventos
 
 Os efeitos marcados como **evento** mexem no terreno de um jeito próprio, sempre só visual:
@@ -115,6 +124,8 @@ js/brasil-geo.js    malha das UFs (IBGE), simplificada e com rótulos
 js/util.js          aleatoriedade com semente, curvas, molas, formatação
 js/audio.js         motor de som procedural (Web Audio, sem arquivos de áudio)
 js/textures.js      texturas procedurais (fumaça, brilho, faísca, ruído)
+js/env.js           ruído 3D, biomas, hora do dia e céu
+js/volume.js        fogo/fumaça volumétricos e passe de cena
 js/particles.js     partículas na GPU com movimento analítico no shader
 js/parts.js         clarões, domo de choque, anéis, raios, feixes, reflexos de lente
 js/map.js           mapa 3D, oceano com graticulado, luzes e ondas do "palco"

@@ -8,8 +8,8 @@
   --ink: #05090e;            /* palco: preto azulado do oceano à noite */
   --ink-2: #0a1219;
   --paper: #edf2f4;          /* texto principal */
-  --paper-2: rgba(237, 242, 244, 0.64);
-  --paper-3: rgba(237, 242, 244, 0.40);
+  --paper-2: rgba(237, 242, 244, 0.80);
+  --paper-3: rgba(237, 242, 244, 0.60);
   --paper-4: rgba(237, 242, 244, 0.14);
   --mist: #93aeb9;           /* aço frio: linhas e rótulos */
   --teal: #45c7b5;           /* navegação no mapa */
@@ -18,7 +18,7 @@
   --tungsten-ink: #1d1206;
   --ember: #ff5b3a;          /* gravando */
 
-  --glass-fill: rgba(255, 255, 255, 0.05);
+  --glass-fill: rgba(7, 12, 18, 0.58);  /* a cena agora é clara: o vidro escurece para o texto ler bem */
   --glass-fill-solid: rgba(10, 17, 24, 0.86);
   --glass-blur: 28px;
   --glass-edge-hi: rgba(255, 255, 255, 0.16);
@@ -981,3 +981,40 @@ body.is-filming .viewswitch { opacity: 0; pointer-events: none; }
 
 /* resetar mapa: segundo clique confirma */
 .icon-btn--reset.is-armed { color: var(--tungsten); background: rgba(255, 174, 66, 0.16); box-shadow: inset 0 0 0 1px rgba(255, 174, 66, 0.55); }
+
+/* hora do dia e qualidade */
+.timeswitch {
+  position: absolute; top: calc(var(--safe-t) + 142px); left: calc(var(--safe-l) + 202px);
+  display: flex; padding: 4px; gap: 2px; border-radius: 999px; transition: opacity 200ms;
+}
+.timeswitch button {
+  width: 34px; height: 34px; display: grid; place-items: center; border: 0; border-radius: 50%; background: transparent; color: var(--paper-2);
+  cursor: pointer; transition: background-color 200ms, color 200ms;
+}
+.timeswitch svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.timeswitch button:hover { color: var(--paper); }
+.timeswitch button[aria-pressed="true"] { background: var(--tungsten); color: var(--tungsten-ink); }
+body.is-filming .timeswitch { opacity: 0; pointer-events: none; }
+.seg-row { display: grid; grid-template-columns: 112px 1fr; align-items: center; gap: 10px; font-size: 13px; color: var(--paper-2); }
+.seg { display: flex; gap: 2px; padding: 3px; border-radius: 999px; background: rgba(255, 255, 255, 0.06); }
+.seg button { flex: 1; min-height: 28px; border: 0; border-radius: 999px; background: transparent; color: var(--paper-2); font: inherit; font-size: 12px; cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--paper); color: var(--ink); }
+@media (max-width: 760px) {
+  .timeswitch { top: calc(var(--safe-t) + 104px); left: auto; right: calc(var(--safe-r) + 16px); }
+  .timeswitch button { width: 32px; height: 32px; }
+}
+
+/* véu escuro atrás da marca e do rodapé, sobre a cena clara */
+.hud::before, .hud::after { content: ""; position: absolute; pointer-events: none; z-index: -1; }
+.hud::before { top: 0; left: 0; width: min(560px, 100vw); height: 260px; background: radial-gradient(120% 110% at 0% 0%, rgba(3, 7, 11, 0.62), rgba(3, 7, 11, 0) 70%); }
+.hud::after { bottom: 0; left: 0; right: 0; height: 110px; background: linear-gradient(0deg, rgba(3, 7, 11, 0.5), rgba(3, 7, 11, 0)); }
+.badge-fiction { background: rgba(6, 10, 15, 0.55); }
+.fiction-strip { color: var(--paper-2); }
+@media (max-width: 760px) {
+  .fiction-strip { right: 142px; }
+  .hud::after { display: none; }
+}
+@media (max-width: 430px) { .transport .volume, .transport #volume { display: none; } }
+
+/* ajustes por cima dos botões de vista e hora */
+.settings { z-index: 8; background: rgba(7, 12, 18, 0.9); }

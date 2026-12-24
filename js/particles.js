@@ -25,8 +25,13 @@
     varying float vAge;
     varying vec4 vColor;
     varying vec3 vWorld;
+    uniform vec3 uKeyDir;
+    varying vec2 vOff;
+    varying vec3 vSunV;
 
     void main() {
+      vOff = vec2(0.0);
+      vSunV = mat3(viewMatrix) * uKeyDir;
       float t = uTime - aTime.x;
       float age = t / aTime.y;
       vUv = uv;
@@ -75,6 +80,7 @@
       float sn2 = sin(rot);
       vec2 c = vec2(cs2 * position.x - sn2 * position.y, sn2 * position.x + cs2 * position.y) * size;
       mv.xy += c;
+      vOff = c / max(size, 1e-4);
       vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
       vec3 up = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
       vWorld = p + right * c.x + up * c.y;
@@ -104,6 +110,11 @@
     varying float vAge;
     varying vec4 vColor;
     varying vec3 vWorld;
+    varying vec2 vOff;
+    varying vec3 vSunV;
+    uniform vec3 uKeyCol;
+    uniform vec3 uAmbient;
+    uniform float uDim;
 
     vec3 ramp(float x) {
       if (x < uStops.x) return mix(uC0, uC1, x / uStops.x);
@@ -126,12 +137,20 @@
         a *= 1.0 - uAlpha.w * (0.5 + 0.5 * sin(uClock * (9.0 + 23.0 * vColor.w) + vColor.w * 61.0));
       }
       a *= smoothstep(uGround.x, uGround.x + uGround.y, vWorld.y);
+      float occ = smoothstep(uOcc.x, uOcc.y, age) * uOcc.z;
+    #ifdef ATLAS
+      // baforada tratada como uma bola irregular: lado do sol claro, lado oposto na sombra
+      vec2 o2 = vOff * 1.75;
+      vec3 nv = normalize(vec3(o2 + (tex.rg - 0.75) * 1.3, sqrt(max(1.0 - dot(o2, o2), 0.05))));
+      float sl = clamp(dot(nv, vSunV) * 0.62 + 0.38, 0.0, 1.0);
+      vec3 lum = (uAmbient * 1.15 + uKeyCol * sl * sl * 0.95) * (0.25 + 0.75 * uDim);
+      col = mix(col, col * lum * 1.25, smoothstep(0.15, 0.6, occ));
+    #endif
       if (uLit > 0.0) {
         vec3 d = vWorld - uLitPos;
         col += uLitCol * (uLit / (1.0 + dot(d, d) * 0.4));
       }
       float alpha = tex.a * a * uOpacity;
-      float occ = smoothstep(uOcc.x, uOcc.y, age) * uOcc.z;
       gl_FragColor = vec4(col * tex.rgb * alpha, alpha * occ);
     }
   `;
@@ -195,6 +214,7 @@
         uClock: { value: 0 },
         uTurb: { value: new THREE.Vector2(o.turb ? o.turb[0] : 0, o.turb ? o.turb[1] : 1) },
         uSwirl: { value: o.swirl || 0 },
+        uKeyDir: B.sceneU.uKeyDir, uKeyCol: B.sceneU.uKeyCol, uAmbient: B.sceneU.uAmbient, uDim: B.sceneU.uDim,
         uOrigin: { value: org.clone() },
         uSizeEase: { value: o.sizeEase || 1.5 },
         uStretch: { value: o.stretch || 0 },

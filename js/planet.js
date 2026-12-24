@@ -26,14 +26,15 @@
   const Q4 = Math.PI / 4;
 
   const LAND_VERT = /* glsl */ `
+    invariant gl_Position;
     attribute float aState;
     attribute vec4 aEdge;
     attribute float aScorch;
-    attribute vec3 aCol;
+    attribute vec4 aCol;
     varying vec3 vWorld;
     varying vec3 vNormal;
     varying vec3 vUp;
-    varying vec3 vCol;
+    varying vec4 vCol;
     varying float vState;
     varying vec4 vEdge;
     varying vec2 vCellUv;
@@ -55,65 +56,152 @@
     }
   `;
 
-  // luz do "sol" + terminador dia/noite; ondas e marcador só valem perto do topo (onde fica o ponto)
+  // sol, terminador, nuvens e sombras do relevo. As alturas ficam numa textura N x 6N (uma linha
+  // por fileira de células da esfera-cubo): serve de máscara de terra, sombra e oclusão.
   const PLANET_GLSL = /* glsl */ `
     uniform float uR;
+    uniform float uN;
+    uniform float uNear;          // 1 perto da superfície (liga as sombras finas)
+    uniform mat3 uInvRot;         // mundo -> local do planeta
+    uniform sampler2D uHeight;    // altura acima do mar; -99 = água
     float topGate(vec3 p) { return smoothstep(uR * 0.72, uR * 0.9, p.y); }
-    vec3 planetLight(vec3 n, vec3 up) {
-      float day = smoothstep(-0.35, 0.45, dot(up, uKeyDir));
-      return (uAmbient * (0.18 + 0.82 * day) + uKeyCol * max(dot(n, uKeyDir), 0.0) * day) * uDim;
+    float hDir(vec3 d) {
+      vec3 a = abs(d);
+      vec3 fn; vec3 fu; vec3 fv;
+      float face;
+      if (a.x >= a.y && a.x >= a.z) {
+        fv = vec3(0.0, 1.0, 0.0);
+        if (d.x > 0.0) { face = 0.0; fn = vec3(1.0, 0.0, 0.0); fu = vec3(0.0, 0.0, -1.0); }
+        else { face = 1.0; fn = vec3(-1.0, 0.0, 0.0); fu = vec3(0.0, 0.0, 1.0); }
+      } else if (a.y >= a.z) {
+        fu = vec3(1.0, 0.0, 0.0);
+        if (d.y > 0.0) { face = 2.0; fn = vec3(0.0, 1.0, 0.0); fv = vec3(0.0, 0.0, -1.0); }
+        else { face = 3.0; fn = vec3(0.0, -1.0, 0.0); fv = vec3(0.0, 0.0, 1.0); }
+      } else {
+        fv = vec3(0.0, 1.0, 0.0);
+        if (d.z > 0.0) { face = 4.0; fn = vec3(0.0, 0.0, 1.0); fu = vec3(1.0, 0.0, 0.0); }
+        else { face = 5.0; fn = vec3(0.0, 0.0, -1.0); fu = vec3(-1.0, 0.0, 0.0); }
+      }
+      vec2 g = atan(vec2(dot(d, fu), dot(d, fv)) / dot(d, fn)) * (4.0 / 3.14159265);
+      vec2 ci = clamp(floor((g * 0.5 + 0.5) * uN), 0.0, uN - 1.0);
+      return texture2D(uHeight, vec2((ci.x + 0.5) / uN, (face * uN + ci.y + 0.5) / (6.0 * uN))).r;
+    }
+    float reliefShadow(vec3 p, vec3 n) {
+      if (uNear < 0.02) return 1.0;
+      vec3 q = p + n * 0.06;
+      float s = 1.0;
+      float t = 0.2;
+      for (int i = 0; i < SH_STEPS; i++) {
+        vec3 x = q + uKeyDir * t;
+        float r = length(x);
+        s = min(s, 0.5 + (r - uR - max(hDir(uInvRot * x), 0.0)) * 5.0 / (0.25 + t));
+        if (s <= 0.0) break;
+        t *= SH_GROW;
+      }
+      return mix(1.0, smoothstep(0.0, 1.0, clamp(s, 0.0, 1.0)), uNear);
+    }
+    // cobertura de nuvens numa direção local (0–1)
+    float cloudCover(vec3 d) {
+      vec3 q = d * 1.15 + vec3(0.0, uTime * 0.0012, 0.0);
+      float w = texture(uNoise3, d * 0.55 + 0.4).g - 0.5;
+      float n = texture(uNoise3, q + w * 0.55).g * 0.62 + texture(uNoise3, q * 3.3 + w).g * 0.28 + texture(uNoise3, q * 8.7).b * 0.12;
+      float bands = 0.035 * cos(d.y * 11.0);
+      float c = smoothstep(0.545, 0.74, n + bands);
+      return c * (0.55 + 0.45 * c);
+    }
+    vec3 haze(vec3 col, vec3 n, vec3 V, float day) {
+      float f = pow(1.0 - max(dot(n, V), 0.0), 3.2);
+      return mix(col, vec3(0.13, 0.33, 0.72) * (0.03 + 1.05 * day) * (0.4 + 0.6 * uDim), f * 0.75 * (1.0 - uNear * 0.45));
+    }
+    float cityDots(vec3 l, float k, float px) {
+      vec3 q = l * 7.0;
+      float hh = fract(sin(dot(floor(q), vec3(127.1, 311.7, 74.7))) * 43758.5453);
+      float dn = step(1.0 - k * 0.8, hh) * (1.0 - smoothstep(0.12, 0.5, length(fract(q) - 0.5))) * 2.2;
+      return mix(dn, k * k * 0.7, smoothstep(0.08, 0.45, px));
     }
   `;
 
   const LAND_FRAG = () => B.SCENE_GLSL + PLANET_GLSL + /* glsl */ `
     uniform float uHover;
     uniform float uSel;
-    uniform vec3 uRim;
-    uniform vec3 uCoast;
     uniform vec3 uHoverCol;
     varying vec3 vWorld;
     varying vec3 vNormal;
     varying vec3 vUp;
-    varying vec3 vCol;
+    varying vec4 vCol;
     varying float vState;
     varying vec4 vEdge;
     varying vec2 vCellUv;
     varying float vScorch;
     varying float vH;
 
+
     void main() {
       vec3 n = normalize(vNormal);
       vec3 up = normalize(vUp);
       vec3 V = normalize(cameraPosition - vWorld);
       float top = step(0.5, dot(n, up));
+      float day = smoothstep(-0.12, 0.35, dot(up, uKeyDir));
+      vec2 cu = vCellUv;
+      float px = max(fwidth(cu.x), fwidth(cu.y));
+      float near = 1.0 - smoothstep(0.08, 0.45, px);
+      vec4 dist = vec4(cu.x, 1.0 - cu.x, cu.y, 1.0 - cu.y);
+      vec3 loc = uInvRot * vWorld;
+      float g1 = texture(uNoise3, loc * 0.42).a;
+      float g2 = texture(uNoise3, loc * 0.09).g;
+      vec3 base = vCol.rgb * (0.62 + 0.42 * g1 + 0.36 * g2);
+      float ao = 1.0;
+      vec3 nn = n;
+      if (top > 0.5) {
+        vec4 e = (1.0 - smoothstep(0.0, 0.12, dist)) * near;
+        vec3 tx = normalize(dFdx(vWorld) * dFdy(cu.y) - dFdy(vWorld) * dFdx(cu.y) + 1e-6);
+        ao *= 1.0 - 0.2 * max(max(e.x, e.y), max(e.z, e.w));
+        nn = normalize(n + tx * (e.y - e.x) * 0.4);
+        if (uNear > 0.02) {
+          float r0 = length(vWorld) - uR;
+          float o = 0.0;
+          vec3 a1 = normalize(cross(up, vec3(0.31, 0.2, 0.93)));
+          vec3 a2 = cross(up, a1);
+          for (int i = 0; i < 6; i++) {
+            float an = float(i) * 1.0472;
+            vec3 dd = a1 * cos(an) + a2 * sin(an);
+            o += clamp((hDir(uInvRot * (vWorld + dd * 0.75)) - r0) / 0.75, 0.0, 1.2) + clamp((hDir(uInvRot * (vWorld + dd * 2.6)) - r0) / 2.6, 0.0, 1.2);
+          }
+          ao *= mix(1.0, 1.0 / (1.0 + o * 0.42), uNear);
+        }
+      } else {
+        float r0 = length(vWorld) - uR;
+        ao = 0.5 + 0.5 * smoothstep(-2.0, 1.0, r0);
+        float st = texture(uNoise3, vec3(loc.xz * 0.12, r0 * 1.3)).g;
+        base = mix(base, mix(vec3(0.16, 0.085, 0.045), vec3(0.11, 0.095, 0.085), smoothstep(0.4, 0.65, st)) * (0.7 + 0.6 * st), 0.35 + 0.6 * clamp((1.0 - r0) * 0.8, 0.0, 1.0));
+      }
+      float ash = texture(uNoise3, loc * 0.7).r;
+      base = mix(base, mix(vec3(0.010, 0.009, 0.008), vec3(0.06, 0.054, 0.05), smoothstep(0.55, 0.85, ash)), clamp(vScorch * 1.5 - (1.0 - ash) * 0.3, 0.0, 0.95));
+
       vec3 diff;
       vec3 spec;
-      sceneLights(vWorld, n, V, 60.0, diff, spec);
-      vec3 L = planetLight(n, up) + diff;
+      sceneLights(vWorld, nn, V, 40.0, diff, spec);
       float gate = topGate(vWorld);
-      vec3 col;
+      float cl = cloudCover(normalize(uInvRot * (up + uKeyDir * 0.03)));
+      float ndl = max(dot(nn, uKeyDir), 0.0);
+      float sh = (1.0 - cl * 0.6 * (1.0 - uNear * 0.6)) * smokeShadow(vWorld);
+      if (ndl > 0.0) sh *= reliefShadow(vWorld, n);
+      vec3 L = (uAmbient * ao * (0.10 + 0.9 * day) + uKeyCol * ndl * sh * day) * uDim + diff * 0.2;
+      vec3 col = base * L + spec * 0.012;
       if (top > 0.5) {
-        col = vCol * L + spec * 0.02;
-        vec2 cu = vCellUv;
-        float edgeD = min(min(cu.x, 1.0 - cu.x), min(cu.y, 1.0 - cu.y));
-        col *= 1.0 - 0.3 * (1.0 - smoothstep(0.0, 0.1, edgeD));
-        vec4 dist = vec4(cu.x, 1.0 - cu.x, cu.y, 1.0 - cu.y);
-        vec4 on = (1.0 - smoothstep(0.05, 0.16, dist)) * step(0.5, vEdge);
-        vec4 coast = step(1.5, vEdge);
-        float bState = max(max(on.x * (1.0 - coast.x), on.y * (1.0 - coast.y)), max(on.z * (1.0 - coast.z), on.w * (1.0 - coast.w)));
-        float bCoast = max(max(on.x * coast.x, on.y * coast.y), max(on.z * coast.z, on.w * coast.w));
-        float lit = 0.35 + 0.65 * smoothstep(-0.3, 0.4, dot(up, uKeyDir));
-        col += (uRim * bState * 0.3 + uCoast * bCoast * 0.9) * (0.4 + 0.6 * uDim) * lit;
-        col = mix(col, vec3(0.006, 0.005, 0.005) * L, vScorch * 0.85);
-      } else {
-        col = vCol * 0.6 * L * (0.3 + 0.7 * clamp(vH, 0.0, 1.0));
-        col = mix(col, vec3(0.004) * L, vScorch * 0.7);
+        float wl = mix(0.13, 0.3, smoothstep(0.05, 0.5, px));
+        vec4 on = (1.0 - smoothstep(wl * 0.45, wl, dist)) * step(0.5, vEdge) * (1.0 - step(1.5, vEdge));
+        float bState = max(max(on.x, on.y), max(on.z, on.w));
+        col = mix(col, vec3(0.9, 0.88, 0.8) * (0.05 + 0.30 * day) , bState * 0.38 * (1.0 - vScorch));
+        float city = cityDots(loc, vCol.a, px * 1.4) * max(uNight, 1.0 - smoothstep(-0.05, 0.22, dot(up, uKeyDir)));
+        col += vec3(1.0, 0.56, 0.2) * city * (1.0 - vScorch) * (1.0 - cl * 0.7) * uDim * 1.6;
       }
       float hov = 1.0 - step(0.5, abs(vState - uHover));
       float sel = 1.0 - step(0.5, abs(vState - uSel));
-      col += uHoverCol * (hov * 0.5 + sel * 0.28) * (0.4 + 0.6 * top);
-      col += groundFx(vWorld.xz) * (0.55 + 0.45 * top) * gate;
+      col += uHoverCol * (hov * 0.4 + sel * 0.16) * (0.4 + 0.6 * top) * (0.3 + 0.7 * day);
+      col += groundFx(vWorld.xz) * (0.45 + 0.4 * top) * gate * (0.35 + 0.65 * min(base * 5.0, vec3(1.0))) * ao;
       col += markerFx(vWorld.xz) * top * gate;
+      col = haze(col, up, V, day);
       gl_FragColor = vec4(col, 1.0);
     }
   `;
@@ -131,63 +219,86 @@
     }
   `;
 
-  // mar também "em blocos": a grade da esfera-cubo desenhada na água, com leve variação por célula
+  // mar: profundidade perto da costa, ondas, reflexo do sol; some onde há terra
   const OCEAN_FRAG = () => B.SCENE_GLSL + PLANET_GLSL + /* glsl */ `
-    uniform vec3 uOcean;
-    uniform vec3 uOceanHi;
-    uniform vec3 uGrid;
-    uniform float uN;
-    uniform sampler2D uLandMask;
     varying vec3 vWorld;
     varying vec3 vLocal;
     varying vec3 vNormal;
 
-    float hash2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-
     void main() {
-      vec3 n = normalize(vNormal);
+      vec3 up = normalize(vNormal);
       vec3 V = normalize(cameraPosition - vWorld);
       vec3 d = normalize(vLocal);
-      vec3 a = abs(d);
-      vec3 fn; vec3 fu; vec3 fv;
-      float face;
-      if (a.x >= a.y && a.x >= a.z) {
-        if (d.x > 0.0) { face = 0.0; fn = vec3(1.0, 0.0, 0.0); fu = vec3(0.0, 0.0, -1.0); fv = vec3(0.0, 1.0, 0.0); }
-        else { face = 1.0; fn = vec3(-1.0, 0.0, 0.0); fu = vec3(0.0, 0.0, 1.0); fv = vec3(0.0, 1.0, 0.0); }
-      } else if (a.y >= a.z) {
-        if (d.y > 0.0) { face = 2.0; fn = vec3(0.0, 1.0, 0.0); fu = vec3(1.0, 0.0, 0.0); fv = vec3(0.0, 0.0, -1.0); }
-        else { face = 3.0; fn = vec3(0.0, -1.0, 0.0); fu = vec3(1.0, 0.0, 0.0); fv = vec3(0.0, 0.0, 1.0); }
-      } else {
-        if (d.z > 0.0) { face = 4.0; fn = vec3(0.0, 0.0, 1.0); fu = vec3(1.0, 0.0, 0.0); fv = vec3(0.0, 1.0, 0.0); }
-        else { face = 5.0; fn = vec3(0.0, 0.0, -1.0); fu = vec3(-1.0, 0.0, 0.0); fv = vec3(0.0, 1.0, 0.0); }
+      if (hDir(d) > -50.0) discard;
+      float day = smoothstep(-0.12, 0.35, dot(up, uKeyDir));
+      // raso: quanto há de terra em volta
+      vec3 a1 = normalize(cross(d, vec3(0.31, 0.2, 0.93)));
+      vec3 a2 = cross(d, a1);
+      float shelf = 0.0;
+      for (int i = 0; i < 6; i++) {
+        float an = float(i) * 1.0472 + d.x * 9.0;
+        vec3 dd = a1 * cos(an) + a2 * sin(an);
+        shelf += step(-50.0, hDir(d + dd * 0.014)) + step(-50.0, hDir(d + dd * 0.034)) * 0.6;
       }
-      float kf = 1.0 / dot(d, fn);
-      vec2 g = atan(vec2(dot(d, fu), dot(d, fv)) * kf) * (4.0 / 3.14159265);
-      vec2 c = (g * 0.5 + 0.5) * uN;
-      vec2 ci = clamp(floor(c), 0.0, uN - 1.0);
-      if (texture2D(uLandMask, vec2((ci.x + 0.5) / uN, (face * uN + ci.y + 0.5) / (6.0 * uN))).r > 0.5) discard;
-      vec2 f = abs(fract(c) - 0.5);
-      vec2 fw = fwidth(c);
-      float line = max(smoothstep(0.5 - fw.x * 1.3, 0.5, f.x), smoothstep(0.5 - fw.y * 1.3, 0.5, f.y));
-      line *= 1.0 - smoothstep(0.12, 0.35, max(fw.x, fw.y));
-      float cell = hash2(floor(c) + face * 17.0);
+      shelf = clamp(shelf / 5.0, 0.0, 1.0);
+      vec3 q = vLocal * 0.11;
+      float e = 0.03;
+      vec3 tm = vec3(uTime * 0.006);
+      float w0 = texture(uNoise3, q + tm).g;
+      float wx = texture(uNoise3, q + tm + a1 * e).g - w0;
+      float wy = texture(uNoise3, q + tm + a2 * e).g - w0;
+      vec3 q2 = vLocal * 0.42 - tm * 2.0;
+      float u0 = texture(uNoise3, q2).g;
+      float ux = texture(uNoise3, q2 + a1 * e).g - u0;
+      float uy = texture(uNoise3, q2 + a2 * e).g - u0;
+      vec3 b = (a1 * (wx * 0.8 + ux) + a2 * (wy * 0.8 + uy)) * (0.5 + 1.6 * uNear);
+      vec3 n = normalize(up - b * uInvRot);
+
       vec3 diff;
       vec3 spec;
-      sceneLights(vWorld, n, V, 300.0, diff, spec);
-      vec3 L = planetLight(n, n);
-      vec3 base = mix(uOcean, uOceanHi, cell * 0.5);
-      vec3 col = base * (L + diff * 0.9) + spec * 0.05;
-      float day = smoothstep(-0.2, 0.5, dot(n, uKeyDir));
+      sceneLights(vWorld, n, V, 260.0, diff, spec);
+      float cl = cloudCover(normalize(uInvRot * (up + uKeyDir * 0.03)));
+      float sh = (1.0 - cl * 0.6) * smokeShadow(vWorld);
+      vec3 body = mix(vec3(0.004, 0.02, 0.052), vec3(0.018, 0.11, 0.13), shelf * 0.8);
+      body *= 0.8 + 0.5 * texture(uNoise3, vLocal * 0.02).g;
+      vec3 col = body * (uAmbient * 1.3 * (0.08 + 0.92 * day) + uKeyCol * max(dot(up, uKeyDir), 0.0) * sh) * uDim + body * diff * 0.8 + spec * 0.05;
+      float ndv = max(dot(n, V), 0.0);
+      float fr = 0.02 + 0.98 * pow(1.0 - ndv, 5.0);
+      col = mix(col, vec3(0.10, 0.24, 0.5) * day * (0.4 + 0.6 * uDim), min(fr, 0.55) * 0.7);
       vec3 H = normalize(uKeyDir + V);
-      col += uKeyCol * pow(max(dot(n, H), 0.0), 90.0) * 0.12 * day * uDim;
-      col = mix(col, col * 0.62, line);
-      col += uGrid * line * 0.5 * day;
-      float fres = pow(1.0 - max(dot(n, V), 0.0), 3.0);
-      col += vec3(0.05, 0.25, 0.35) * fres * (0.3 + 0.7 * day) * uDim;
+      float ndh = max(dot(n, H), 0.0);
+      col += uKeyCol * (pow(ndh, 260.0) * 0.9 + pow(ndh, 34.0) * 0.05) * sh * day * uDim;
       float gate = topGate(vWorld);
-      col += groundFx(vWorld.xz) * 0.8 * gate;
+      col += groundFx(vWorld.xz) * (0.12 + 0.5 * fr + 0.25 * shelf) * gate;
       col += markerFx(vWorld.xz) * gate;
+      col = haze(col, up, V, day);
       gl_FragColor = vec4(col, 1.0);
+    }
+  `;
+
+  // nuvens: uma casca fina que some quando a câmera desce
+  const CLOUD_FRAG = () => B.SCENE_GLSL + PLANET_GLSL + /* glsl */ `
+    varying vec3 vWorld;
+    varying vec3 vLocal;
+    varying vec3 vNormal;
+    void main() {
+      vec3 up = normalize(vNormal);
+      vec3 d = normalize(uInvRot * vWorld);
+      float c = cloudCover(d);
+      if (c * uCloudA < 0.004) discard;
+      vec3 V = normalize(cameraPosition - vWorld);
+      float day = smoothstep(-0.12, 0.35, dot(up, uKeyDir));
+      // volume falso: compara a cobertura um pouco adiante na direção do sol
+      float c2 = cloudCover(normalize(d + uInvRot * uKeyDir * 0.022));
+      float lit = clamp(0.72 + (c - c2) * 1.5, 0.25, 1.35);
+      vec3 col = vec3(0.86) * (uKeyCol * max(dot(up, uKeyDir) * 0.85 + 0.12, 0.0) * lit * 0.62 + uAmbient * (0.05 + 0.6 * day)) * uDim;
+      vec3 diff;
+      vec3 spec;
+      sceneLights(vWorld, up, V, 10.0, diff, spec);
+      col += diff * 0.15;
+      col = haze(col, up, V, day);
+      float a = c * uCloudA * 0.94;
+      gl_FragColor = vec4(col * a, a);
     }
   `;
 
@@ -201,17 +312,28 @@
       gl_Position = projectionMatrix * viewMatrix * w;
     }
   `;
+  // atmosfera: brilho calculado pela altura mínima do raio em relação ao planeta
   const ATM_FRAG = /* glsl */ `
     uniform vec3 uKeyDir;
+    uniform vec3 uKeyCol;
     uniform float uDim;
+    uniform float uR;
     varying vec3 vN;
     varying vec3 vWorld;
     void main() {
-      vec3 n = normalize(vN);
-      vec3 V = normalize(cameraPosition - vWorld);
-      float f = pow(1.0 - abs(dot(n, V)), 2.6);
-      float day = 0.3 + 0.7 * smoothstep(-0.4, 0.4, dot(-n, uKeyDir));
-      gl_FragColor = vec4(vec3(0.12, 0.55, 0.8) * f * 1.1 * day * (0.3 + 0.7 * uDim), 0.0);
+      vec3 rd = normalize(vWorld - cameraPosition);
+      float tc = -dot(cameraPosition, rd);
+      vec3 c = cameraPosition + rd * max(tc, 0.0);
+      float h = length(c) - uR;
+      float dens = exp(-max(h, 0.0) / (uR * 0.030));
+      vec3 cn = normalize(c);
+      float s = dot(cn, uKeyDir);
+      float day = smoothstep(-0.32, 0.28, s);
+      float edge = smoothstep(-0.30, 0.0, s) * (1.0 - smoothstep(0.0, 0.35, s));
+      vec3 col = mix(vec3(0.09, 0.27, 0.72), vec3(0.95, 0.38, 0.12), edge * 0.65) * day;
+      col += vec3(1.0, 0.8, 0.55) * pow(max(dot(rd, uKeyDir), 0.0), 24.0) * 0.6;
+      float lum = 0.25 + 0.3 * dot(uKeyCol, vec3(0.33));
+      gl_FragColor = vec4(col * dens * 1.25 * lum * (0.3 + 0.7 * uDim), 0.0);
     }
   `;
 
@@ -256,6 +378,7 @@
       this.u = sceneU;
       this.R = opts.R || 70;
       this.N = opts.n || 192;
+      this.hq = opts.hq !== false;
       this.FLOOR = 14;   // as colunas descem até R - 14: dá para cavar abaixo do mar
       this.DEEP = -12;   // fundo máximo de uma cratera (relativo ao nível do mar)
       this.history = [];
@@ -275,6 +398,7 @@
       this._mask(world, brasil, opts.maskW || 4096);
       this._buildLand();
       this._buildOcean();
+      this._buildClouds();
       this._buildAtmosphere();
       this._buildDebris(opts.debris || 1600);
       this.mask = null; // libera a memória da rasterização
@@ -426,17 +550,12 @@
         }
       }
       this.cellRegion = regionOf;
-      const md = new Uint8Array(total * 4);
-      for (let k = 0; k < total; k++) if (index[k] >= 0) md[k * 4] = 255;
-      this.landMask = new THREE.DataTexture(md, N, 6 * N, THREE.RGBAFormat);
-      this.landMask.magFilter = THREE.NearestFilter;
-      this.landMask.minFilter = THREE.NearestFilter;
-      this.landMask.needsUpdate = true;
       const L = cells.length;
       const aState = new Float32Array(L);
       const aEdge = new Float32Array(L * 4);
       const aScorch = new Float32Array(L);
-      const aCol = new Float32Array(L * 3);
+      const aCol = new Float32Array(L * 4);
+      const bio = {};
       const top = new Float32Array(L);
       const base = new Float32Array(L);
       const dirs = new Float32Array(L * 3);
@@ -446,10 +565,6 @@
         const o = this._sample(this.dirOf(f, i, j, e));
         return o < 0 ? 2 : o !== id ? 1 : 0;
       };
-      const pal = [lin('#2c4a45'), lin('#3a5446'), lin('#34504f'), lin('#4a5a48'), lin('#2f4a52'), lin('#52594a')];
-      const brA = lin('#2f6a5f');
-      const brB = lin('#3c7a68');
-      const ice = lin('#b7c9cf');
       const tmp = new THREE.Vector3();
       cells.forEach((q, k) => {
         const { f, i, j, id } = q;
@@ -465,42 +580,45 @@
         const dv = this.dirOf(f, i, j + 0.5, e).distanceTo(this.dirOf(f, i, j - 0.5, tmp)) * R;
         wid[k * 2] = du * 1.03;
         wid[k * 2 + 1] = dv * 1.03;
+        const lat = (Math.asin(Math.max(-1, Math.min(1, dd.y))) * 180) / Math.PI;
+        const lon = (Math.atan2(dd.z, -dd.x) * 180) / Math.PI;
+        B.biome(lat, lon, bio);
         const nz = fbm3(dd.x * 3.2 + 10, dd.y * 3.2 + 10, dd.z * 3.2 + 10);
-        const h = 0.9 + Math.round(Math.max(0, nz - 0.45) * 7) * 0.22;
+        const h = 0.8 + Math.round((Math.max(0, nz - 0.45) * 0.9 + bio.h * 0.85) / 0.2) * 0.2;
         base[k] = h;
         top[k] = h;
-        const reg = this.region(id);
-        const r1 = hash3(id * 1.7, 3.1, 5.3);
-        let col;
-        if (reg && reg.brasil) col = brA.clone().lerp(brB, r1);
-        else col = pal[id % pal.length].clone().lerp(pal[(id * 7 + 3) % pal.length], r1);
-        const polar = Math.max(0, (Math.abs(dd.y) - 0.86) / 0.1);
-        col.lerp(ice, Math.min(1, polar) * 0.55);
-        col.multiplyScalar(0.92 + 0.16 * hash3(q.key, 1.3, 2.9));
-        aCol.set([col.x, col.y, col.z], k * 3);
+        const jit = 0.86 + 0.28 * hash3(q.key, 1.3, 2.9);
+        const cn = fbm3(dd.x * 9 + 4, dd.y * 9 + 4, dd.z * 9 + 4);
+        const coast = aEdge[k * 4] > 1 || aEdge[k * 4 + 1] > 1 || aEdge[k * 4 + 2] > 1 || aEdge[k * 4 + 3] > 1 ? 0.1 : 0;
+        aCol.set([bio.r * jit, bio.g * jit, bio.b * jit, bio.city * Math.min(1, Math.max(0, (cn + coast - 0.56) * 5.0))], k * 4);
       });
       const box = new THREE.BoxGeometry(1, 1, 1);
       box.translate(0, 0.5, 0);
       box.setAttribute('aState', new THREE.InstancedBufferAttribute(aState, 1));
       box.setAttribute('aEdge', new THREE.InstancedBufferAttribute(aEdge, 4));
-      box.setAttribute('aCol', new THREE.InstancedBufferAttribute(aCol, 3));
+      box.setAttribute('aCol', new THREE.InstancedBufferAttribute(aCol, 4));
       const scorchAttr = new THREE.InstancedBufferAttribute(aScorch, 1);
       scorchAttr.setUsage(THREE.DynamicDrawUsage);
       box.setAttribute('aScorch', scorchAttr);
-      this.landU = Object.assign({}, this.u, {
-        uR: { value: R },
+      this.keys = new Int32Array(L);
+      cells.forEach((q, k) => { this.keys[k] = q.key; });
+      const hd = new Float32Array(total).fill(-99);
+      this.heightTex = new THREE.DataTexture(hd, N, 6 * N, THREE.RedFormat, THREE.FloatType);
+      this.heightTex.magFilter = this.heightTex.minFilter = THREE.NearestFilter;
+      this.pu = { uR: { value: R }, uN: { value: N }, uNear: { value: 0 }, uInvRot: { value: new THREE.Matrix3() }, uHeight: { value: this.heightTex } };
+      this.defs = this.hq ? { SH_STEPS: 16, SH_GROW: 1.27 } : { SH_STEPS: 7, SH_GROW: 1.7 };
+      this.landU = Object.assign({}, this.u, this.pu, {
         uHover: { value: -9 },
         uSel: { value: -9 },
-        uRim: { value: lin('#45c7b5', 1.0) },
-        uCoast: { value: lin('#6fe3d2', 1.0) },
-        uHoverCol: { value: lin('#45c7b5', 0.16) },
+        uHoverCol: { value: lin('#5fd8c6', 0.22) },
       });
-      const mat = new THREE.ShaderMaterial({ uniforms: this.landU, vertexShader: LAND_VERT, fragmentShader: LAND_FRAG() });
+      const mat = new THREE.ShaderMaterial({ uniforms: this.landU, vertexShader: LAND_VERT, fragmentShader: LAND_FRAG(), defines: { ...this.defs } });
       this.land = new THREE.InstancedMesh(box, mat, L);
       this.land.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       this.land.frustumCulled = false;
       this.vox = { index, cells: L, dirs, wid, top, base, scorch: aScorch, scorchAttr, col: aCol, blasts: [] };
       this._writeColumns(null);
+      B.parts.depthPrepass(this.land);
       this.group.add(this.land);
     }
 
@@ -526,30 +644,54 @@
         this.land.setMatrixAt(k, m);
       }
       this.land.instanceMatrix.needsUpdate = true;
+      const hd = this.heightTex.image.data;
+      for (let t = 0; t < n; t++) {
+        const k = list ? list[t] : t;
+        hd[this.keys[k]] = v.top[k];
+      }
+      this.heightTex.needsUpdate = true;
     }
 
     _buildOcean() {
-      this.oceanU = Object.assign({}, this.u, {
-        uR: this.landU.uR,
-        uOcean: { value: lin('#071a28') },
-        uOceanHi: { value: lin('#0b2638') },
-        uGrid: { value: lin('#2b7f8c', 0.25) },
-        uN: { value: this.N },
-        uLandMask: { value: this.landMask },
-      });
+      this.oceanU = Object.assign({}, this.u, this.pu);
       const seg = this.N > 150 ? 192 : 128;
       this.ocean = new THREE.Mesh(
         new THREE.SphereGeometry(this.R, seg, seg / 2),
-        new THREE.ShaderMaterial({ uniforms: this.oceanU, vertexShader: OCEAN_VERT, fragmentShader: OCEAN_FRAG() }),
+        new THREE.ShaderMaterial({ uniforms: this.oceanU, vertexShader: OCEAN_VERT, fragmentShader: OCEAN_FRAG(), defines: { ...this.defs } }),
       );
       this.group.add(this.ocean);
     }
 
+    _buildClouds() {
+      this.clouds = new THREE.Mesh(
+        new THREE.SphereGeometry(this.R + 5, 160, 80),
+        new THREE.ShaderMaterial({
+          uniforms: Object.assign({}, this.u, this.pu), vertexShader: OCEAN_VERT, fragmentShader: CLOUD_FRAG(), defines: { ...this.defs },
+          transparent: true, depthWrite: false,
+          blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+        }),
+      );
+      this.clouds.layers.set(1);
+      this.clouds.renderOrder = 1;
+      this.root.add(this.clouds);
+    }
+
+    /** por quadro: rotação para o shader, nuvens e sombras conforme a distância da câmera */
+    sync(camera) {
+      this._qi.copy(this.group.quaternion).invert();
+      this._m.makeRotationFromQuaternion(this._qi);
+      this.pu.uInvRot.value.setFromMatrix4(this._m);
+      const alt = camera.position.length() - this.R;
+      const k = Math.min(1, Math.max(0, (alt - 26) / 70));
+      this.u.uCloudA.value = k * k * (3 - 2 * k);
+      this.pu.uNear.value = 1 - Math.min(1, Math.max(0, (alt - 50) / 70));
+    }
+
     _buildAtmosphere() {
       const atm = new THREE.Mesh(
-        new THREE.SphereGeometry(this.R * 1.045, 96, 48),
+        new THREE.SphereGeometry(this.R * 1.3, 96, 48),
         new THREE.ShaderMaterial({
-          uniforms: { uKeyDir: this.u.uKeyDir, uDim: this.u.uDim },
+          uniforms: { uKeyDir: this.u.uKeyDir, uKeyCol: this.u.uKeyCol, uDim: this.u.uDim, uR: this.pu.uR },
           vertexShader: ATM_VERT, fragmentShader: ATM_FRAG, side: THREE.BackSide, transparent: true, depthWrite: false,
           blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
         }),
@@ -643,6 +785,21 @@
       return Math.sqrt(Math.max(0, r * r - x * x - z * z));
     }
 
+    /** sombras longas (alto) ou curtas (baixo), conforme a qualidade */
+    setDetail(hq) {
+      if (hq === this.hq) return;
+      this.hq = hq;
+      const d = hq ? { SH_STEPS: 16, SH_GROW: 1.27 } : { SH_STEPS: 7, SH_GROW: 1.7 };
+      for (const m of [this.land, this.ocean, this.clouds]) { Object.assign(m.material.defines, d); m.material.needsUpdate = true; }
+    }
+
+    /** altura original do chão no topo (antes das crateras) */
+    baseAt() {
+      this._qi.copy(this.group.quaternion).invert();
+      const k = this.vox.index[this.cellOf(this._d.set(0, 1, 0).applyQuaternion(this._qi))];
+      return this.R + (k >= 0 ? this.vox.base[k] : 0);
+    }
+
     // ------------------------------------------------------------ crateras e blocos voadores
     /** Cratera em (x, z) do mundo (perto do topo). k = intensidade artística; só visual.
         opts.pull = ponto do mundo que suga os blocos; opts.instant = aplica já, sem destroços.
@@ -699,7 +856,7 @@
             vx: Math.cos(a) * out, vz: Math.sin(a) * out, vy: (3 + rng() * 7) * (0.6 + 0.5 * Math.min(k, 4)) * (1.2 - r) * (opts.lift || 1),
             ax: rng() - 0.5, ay: rng() - 0.5, az: rng() - 0.5, w: 3 + rng() * 10,
             size: cellW * (0.8 + rng() * 0.2), t0: t0 + r * 0.06,
-            cr: v.col[id * 3] * 1.3, cg: v.col[id * 3 + 1] * 1.3, cb: v.col[id * 3 + 2] * 1.3,
+            cr: b ? 0.13 : v.col[id * 4] * 1.2, cg: b ? 0.085 : v.col[id * 4 + 1] * 1.2, cb: b ? 0.055 : v.col[id * 4 + 2] * 1.2,
             heat: !opts.cold && r < 0.55 && rng() < 0.6 ? 1 - r : 0,
           };
           if (pull) { d.pull = pull; d.dur = 1.1 + rng() * 1.4; d.t0 = t0 + (1 - r) * 0.3 + rng() * spread; d.heat = 0; }
@@ -709,7 +866,6 @@
       // no mar: cubos de água sobem e caem (ou são sugados)
       if (!onLand && !opts.instant && !opts.raise && !opts.noSplash) {
         const cnt = Math.round(30 + 90 * Math.min(k, 4));
-        const oc = this.oceanU.uOceanHi.value;
         const y0 = cw.y;
         for (let b = 0; b < cnt; b++) {
           const a = rng() * Math.PI * 2;
@@ -720,7 +876,7 @@
             vx: Math.cos(a) * out, vz: Math.sin(a) * out, vy: (4 + rng() * 9) * (0.6 + 0.5 * Math.min(k, 4)),
             ax: rng() - 0.5, ay: rng() - 0.5, az: rng() - 0.5, w: 2 + rng() * 8,
             size: cellW * (0.45 + rng() * 0.4), t0: t0 + rng() * 0.15,
-            cr: oc.x * 2.4, cg: oc.y * 2.8, cb: oc.z * 3.4, water: true,
+            cr: 0.10, cg: 0.26, cb: 0.32, water: true,
           };
           if (pull) { d.pull = pull; d.dur = 1 + rng() * 1.5; d.t0 = t0 + rng() * spread; d.water = false; }
           batch.push(d);

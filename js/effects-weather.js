@@ -9,7 +9,7 @@
   const THREE = window.THREE;
   const U = B.util;
   const P = B.parts;
-  const { Take, V, C } = B.fxKit;
+  const { Take, V, C, blastVolume } = B.fxKit;
   const { clamp01, smooth, easeOutCubic, envelope, keys, noise1 } = U;
 
   const PREMULT = {
@@ -36,51 +36,6 @@
   // =====================================================================
   // FX-16 · Tornado: funil de vento que anda devagar e suga os blocos do chão
   // =====================================================================
-  const FUNNEL_VERT = /* glsl */ `
-    uniform float uTime;
-    uniform float uH;
-    uniform float uBend;
-    varying vec2 vUv;
-    varying vec3 vN;
-    varying vec3 vW;
-    varying float vY;
-    void main() {
-      vec3 p = position;
-      float k = clamp(p.y / uH, 0.0, 1.0);
-      p.x += sin(p.y * 0.45 + uTime * 1.3) * uBend * k;
-      p.z += cos(p.y * 0.38 + uTime * 1.1) * uBend * 0.8 * k;
-      vec4 w = modelMatrix * vec4(p, 1.0);
-      vW = w.xyz;
-      vUv = uv;
-      vY = k;
-      vN = normalize(mat3(modelMatrix) * normal);
-      gl_Position = projectionMatrix * viewMatrix * w;
-    }
-  `;
-  const FUNNEL_FRAG = /* glsl */ `
-    uniform sampler2D uNoise;
-    uniform float uTime;
-    uniform float uSpin;
-    uniform float uA;
-    uniform vec3 uCol;
-    uniform vec3 uGlow;
-    varying vec2 vUv;
-    varying vec3 vN;
-    varying vec3 vW;
-    varying float vY;
-    void main() {
-      vec2 nuv = vec2(vUv.x * 2.0 + uTime * uSpin - vY * 0.7, vY * 1.3 - uTime * 0.35);
-      float n = texture2D(uNoise, nuv).r * 0.7 + texture2D(uNoise, nuv * 2.1 + 0.4).g * 0.5;
-      float dens = smoothstep(0.32, 0.95, n);
-      vec3 V = normalize(cameraPosition - vW);
-      float edge = pow(abs(dot(normalize(vN), V)), 0.5);
-      float fadeY = smoothstep(0.0, 0.05, vY) * (1.0 - smoothstep(0.86, 1.0, vY));
-      float a = clamp(dens * (0.3 + 0.7 * edge) * fadeY * uA, 0.0, 0.92);
-      vec3 col = uCol * (0.5 + 0.6 * n) + uGlow;
-      gl_FragColor = vec4(col * a, a);
-    }
-  `;
-
   function buildTornado(ctx) {
     const T = new Take(ctx);
     const { origin: O, r, tex, reduced, stage } = ctx;
@@ -91,35 +46,10 @@
       return out.copy(O).addScaledVector(dir, -3.5 + 7 * u).addScaledVector(perp, Math.sin(u * Math.PI * 2.2) * 1.6);
     };
     const H = 10;
-    const funnels = [];
-    for (const [rTop, rBot, spin, a, col] of [[3.2, 0.5, 0.55, 0.85, '#6a6460'], [2.0, 0.28, 1.1, 0.7, '#8a8278']]) {
-      const g = new THREE.CylinderGeometry(rTop, rBot, H, 56, 40, true);
-      g.translate(0, H / 2, 0);
-      const u = {
-        uNoise: { value: tex.noise }, uTime: { value: 0 }, uH: { value: H }, uBend: { value: 0.7 },
-        uSpin: { value: spin }, uA: { value: 0 }, uCol: { value: C(col, 0.55) }, uGlow: { value: V() },
-      };
-      const m = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: u, vertexShader: FUNNEL_VERT, fragmentShader: FUNNEL_FRAG, ...PREMULT }));
-      m.renderOrder = 4;
-      m.visible = false;
-      T.add(piece(m));
-      funnels.push({ m, u, a });
-    }
+    // funil e nuvem-parede num volume só, girando e serpenteando
+    const vol = T.add(new B.Volume({ origin: O, rng: r, albedo: V(0.135, 0.13, 0.13), dust: V(0.22, 0.17, 0.12) }));
     const d = V();
     const pp = V();
-    // nuvem de tempestade girando lá em cima
-    T.particles({
-      count: 150, texture: tex.puff, atlas: true, order: 3, swirl: 0.9,
-      colors: [C('#3a3c42', 0.6), C('#2a2c31', 0.5), C('#202226', 0.45), C('#1c1d21', 0.42), C('#18191c', 0.4)],
-      stops: [0.2, 0.5, 0.8], alpha: [0.12, 0.8, 0.85, 0], occ: [0, 0.1, 1], sizeEase: 1.2, turb: [0.4, 0.4], lit: 0.9,
-      spawn(i, p) {
-        r.disk(d, 13);
-        p.x = O.x + d.x; p.y = O.y + H - 0.5 + r() * 1.6; p.z = O.z + d.z;
-        p.vx = -d.z * 0.15; p.vy = 0; p.vz = d.x * 0.15;
-        p.drag = 0.3; p.delay = -2.5 + r() * 9; p.life = r.range(5, 7.5);
-        p.s0 = r.range(2.5, 3.5); p.s1 = r.range(4, 5.5); p.rot = r() * 6.28; p.spin = r.range(-0.15, 0.15);
-      },
-    });
     // poeira e detritos girando na base do funil (nascem onde o funil está naquele instante)
     T.particles({
       count: 260, texture: tex.puff, atlas: true, order: 3,
@@ -166,13 +96,19 @@
         const grow = smooth(clamp01(t / 1.6)) * (1 - smooth(clamp01((t - END + 0.3) / 1.6)));
         f.dim = 1 - 0.45 * clamp01((t + 2) / 2.5) * (1 - smooth(clamp01((t - 11.5) / 1.5)));
         pathAt(Math.max(0, t), pos);
-        for (const fn of funnels) {
-          fn.m.visible = grow > 0.01;
-          fn.u.uTime.value = t;
-          fn.u.uA.value = fn.a * grow;
-          fn.m.position.set(pos.x, O.y - 0.1, pos.z);
-          fn.m.scale.set(0.4 + 0.6 * grow, grow, 0.4 + 0.6 * grow);
-        }
+        if (grow > 0.01) {
+          vol.show();
+          vol.origin.set(pos.x, O.y - 0.1, pos.z);
+          const hh = H * (0.25 + 0.75 * grow);
+          vol.cap.set(hh, 3.8 * grow, 1.7 * grow + 0.1, 0.7);
+          vol.stem.set(0.52, 2.2 * grow, hh, grow);
+          vol.skirt.set(2.5 * grow, 0.75, 1, grow);
+          vol.twist.set(t * 3.4, 0.42, 0.95, t * 1.25);
+          vol.move.set(0, t * 1.4, 0.8);
+          vol.shape.set(0.27, 1.15, 2.6, 0.0);
+          vol.dens = 4.2 * grow;
+          f.smoke = { x: pos.x, y: O.y + hh, z: pos.z, r: 5.5, k: 0.5 * grow };
+        } else { vol.hide(); f.smoke = null; }
         // raio: escolhe um novo traçado a cada descarga
         let flashI = 0;
         for (const s of strikes) {
@@ -191,7 +127,8 @@
           flashI = Math.max(flashI, (dt < 0.08 || (dt > 0.14 && dt < 0.2)) ? 1 : 0.25);
         }
         bolts.set(flashI * 2.2, BOLT);
-        for (const fn of funnels) fn.u.uGlow.value.set(0.25, 0.28, 0.35).multiplyScalar(flashI * 0.3);
+        vol.fireP.set(0, H * 0.8, 0);
+        vol.fireC.copy(BOLT).multiplyScalar(flashI * 7);
         if (flashI > 0) {
           stage.light(1, V(O.x, O.y + H, O.z), BOLT, 9 * flashI, 20);
           f.flash = (reduced ? 0.04 : 0.1) * flashI;
@@ -211,10 +148,13 @@
   // =====================================================================
   const WAVE_VERT = /* glsl */ `
     uniform float uTime;
+    attribute float aArc;
+    varying float vArc;
     varying vec2 vUv;
     varying vec3 vN;
     varying vec3 vW;
     void main() {
+      vArc = aArc;
       vec3 p = position;
       p.y += sin(p.x * 1.3 + uTime * 3.0) * 0.05 * uv.y + sin(p.x * 0.37 - uTime * 1.7) * 0.08 * uv.y;
       vec4 w = modelMatrix * vec4(p, 1.0);
@@ -224,39 +164,57 @@
       gl_Position = projectionMatrix * viewMatrix * w;
     }
   `;
-  const WAVE_FRAG = /* glsl */ `
-    uniform sampler2D uNoise;
-    uniform float uTime;
-    uniform float uLit;
+  const WAVE_FRAG = () => B.SCENE_GLSL + /* glsl */ `
+    varying float vArc;
     varying vec2 vUv;
     varying vec3 vN;
     varying vec3 vW;
     void main() {
-      vec3 n = normalize(vN);
       vec3 V = normalize(cameraPosition - vW);
+      vec3 n = normalize(vN);
       if (dot(n, V) < 0.0) n = -n;
-      vec3 L = normalize(vec3(-0.35, 1.0, 0.3));
       float v = vUv.y;
-      vec3 deep = vec3(0.008, 0.05, 0.085);
-      vec3 mid = vec3(0.02, 0.2, 0.27);
-      vec3 crest = vec3(0.16, 0.6, 0.62);
-      vec3 col = mix(deep, mid, smoothstep(0.0, 0.55, v));
-      col = mix(col, crest, smoothstep(0.55, 0.8, v));
-      float nz = texture2D(uNoise, vec2(vUv.x * 7.0 + uTime * 0.15, v * 2.2 - uTime * 0.6)).r;
-      float foam = smoothstep(0.74, 0.92, v + nz * 0.3 - 0.1);
-      float streaks = 0.5 * smoothstep(0.7, 0.9, texture2D(uNoise, vec2(vUv.x * 14.0, v * 0.8 - uTime * 0.9)).g) * smoothstep(0.3, 0.7, v);
-      col = mix(col, vec3(0.85, 0.95, 1.0), max(foam, streaks * 0.45));
-      float lam = max(dot(n, L), 0.0) * 0.6 + 0.4;
-      vec3 Hh = normalize(L + V);
-      float spec = pow(max(dot(n, Hh), 0.0), 60.0) * 0.8;
-      float fres = pow(1.0 - max(dot(n, V), 0.0), 3.0);
-      col = col * lam * uLit + spec + vec3(0.1, 0.35, 0.4) * fres * 0.5;
-      gl_FragColor = vec4(col, 1.0);
+      // água subindo pela face: ruído que escorre para o alto
+      vec3 q = vec3(vUv.x * 5.2, vArc * 0.15 - uTime * 0.10, uTime * 0.03);
+      float e = 0.03;
+      float a0 = texture(uNoise3, q).g;
+      vec2 g = vec2(texture(uNoise3, q + vec3(e, 0.0, 0.0)).g - a0, texture(uNoise3, q + vec3(0.0, e, 0.0)).g - a0);
+      vec3 q2 = q * vec3(3.1, 2.6, 1.0);
+      float b0 = texture(uNoise3, q2).g;
+      g += 0.7 * vec2(texture(uNoise3, q2 + vec3(e, 0.0, 0.0)).g - b0, texture(uNoise3, q2 + vec3(0.0, e, 0.0)).g - b0);
+      vec3 tx = normalize(cross(n, vec3(0.0, 1.0, 0.001)));
+      vec3 ty = cross(tx, n);
+      n = normalize(n - (tx * g.x + ty * g.y) * 3.6);
+      float ndl = max(dot(n, uKeyDir), 0.0);
+      float back = pow(max(dot(-n, uKeyDir) * 0.5 + 0.5, 0.0), 2.0);
+      vec3 body = mix(vec3(0.004, 0.022, 0.034), vec3(0.012, 0.075, 0.085), smoothstep(0.1, 0.7, v));
+      vec3 col = body * (uAmbient * 1.3 + uKeyCol * (0.3 + 0.7 * ndl));
+      // luz atravessando a crista fina
+      col += vec3(0.04, 0.30, 0.26) * uKeyCol * back * smoothstep(0.45, 0.85, v) * 0.42;
+      float ndv = max(dot(n, V), 0.0);
+      float fr = 0.02 + 0.98 * pow(1.0 - ndv, 5.0);
+      vec3 R = reflect(-V, n);
+      R.y = abs(R.y);
+      col = mix(col, skyColor(R), min(fr, 0.8));
+      col += uKeyCol * pow(max(dot(n, normalize(uKeyDir + V)), 0.0), 220.0) * 1.2;
+      // espuma: crista, veios que escorrem e rebentação na base
+      float w1 = texture(uNoise3, vec3(vUv.x * 11.0, vArc * 0.16 - uTime * 0.13, uTime * 0.05)).r;
+      float w2 = texture(uNoise3, vec3(vUv.x * 30.0, vArc * 0.42 - uTime * 0.2, uTime * 0.07)).b;
+      float cellf = w1 * 0.65 + w2 * 0.35;
+      float foam = smoothstep(0.66, 0.86, cellf + smoothstep(0.45, 0.8, v) * 0.55 - 0.30);
+      float veins = smoothstep(0.60, 0.72, texture(uNoise3, vec3(vUv.x * 26.0, vArc * 0.07 - uTime * 0.05, 0.4)).r) * smoothstep(0.3, 0.6, v) * 0.16;
+      foam = clamp(max(foam, veins) + (1.0 - smoothstep(0.0, 0.12, v)) * 0.6 * smoothstep(0.4, 0.7, cellf), 0.0, 1.0);
+      vec3 fc = vec3(0.62, 0.70, 0.72) * (uAmbient * 1.1 + uKeyCol * (0.18 + 0.7 * ndl)) * (0.6 + 0.5 * cellf);
+      col = mix(col, fc, foam);
+      vec3 diff;
+      vec3 spec;
+      sceneLights(vW, n, V, 60.0, diff, spec);
+      col += body * diff * 0.6;
+      gl_FragColor = vec4(col * uDim, 1.0);
     }
   `;
-  const FLOOD_FRAG = /* glsl */ `
+  const FLOOD_FRAG = () => B.SCENE_GLSL + /* glsl */ `
     uniform sampler2D uNoise;
-    uniform float uTime;
     uniform float uFront;
     uniform float uA;
     uniform vec3 uO;
@@ -270,9 +228,13 @@
       if (along > uFront - 0.4) discard;
       float behind = uFront - along;
       float nz = texture2D(uNoise, vW.xz * 0.06 + vec2(uTime * 0.05, -uTime * 0.03)).r;
-      float foam = smoothstep(0.62, 0.85, nz) * 0.6 + (1.0 - smoothstep(0.0, 2.5, behind)) * 0.9;
-      float edge = 1.0 - smoothstep(14.0, 20.0, length(rel));
-      vec3 col = mix(vec3(0.02, 0.14, 0.18), vec3(0.75, 0.9, 0.95), clamp(foam, 0.0, 1.0));
+      float foam = smoothstep(0.62, 0.85, nz) * 0.6 + (1.0 - smoothstep(0.0, 2.5, behind)) * 0.35;
+      float side = abs(dot(rel, vec2(-uDir.z, uDir.x)));
+      float edge = (1.0 - smoothstep(14.0, 20.0, length(rel))) * (1.0 - smoothstep(9.0, 16.0, side));
+      vec3 L = uAmbient * 1.2 + uKeyCol * max(uKeyDir.y, 0.0) * 0.8;
+      vec3 col = mix(vec3(0.035, 0.085, 0.075), vec3(0.55, 0.58, 0.56), clamp(foam * foam, 0.0, 1.0)) * L * uDim;
+      vec3 V = normalize(cameraPosition - vW);
+      col = mix(col, skyColor(vec3(-V.x, V.y, -V.z)), 0.04 + 0.5 * pow(1.0 - max(V.y, 0.0), 4.0));
       float a = uA * edge * (0.62 + 0.3 * foam);
       gl_FragColor = vec4(col * a, a);
     }
@@ -286,6 +248,9 @@
     const NP = prof.length;
     const pos = new Float32Array((NX + 1) * NP * 3);
     const uv = new Float32Array((NX + 1) * NP * 2);
+    const arc = new Float32Array((NX + 1) * NP);
+    const len = [0];
+    for (let j = 1; j < NP; j++) len[j] = len[j - 1] + Math.hypot(prof[j][0] - prof[j - 1][0], (prof[j][1] - prof[j - 1][1]) * 3.2);
     for (let i = 0; i <= NX; i++) {
       const x = -W / 2 + (W * i) / NX;
       const lag = -0.012 * x * x;
@@ -294,6 +259,7 @@
         pos[o * 3] = x;
         pos[o * 3 + 1] = prof[j][1];
         pos[o * 3 + 2] = prof[j][0] + lag;
+        arc[o] = len[j];
         uv[o * 2] = i / NX;
         uv[o * 2 + 1] = j / (NP - 1);
       }
@@ -308,6 +274,7 @@
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    g.setAttribute('aArc', new THREE.BufferAttribute(arc, 1));
     g.setIndex(idx);
     g.computeVertexNormals();
     return g;
@@ -316,21 +283,26 @@
   function buildTsunami(ctx) {
     const T = new Take(ctx);
     const { origin: O, r, tex, reduced, stage } = ctx;
-    const { dir, perp } = heading(r);
+    // vem na diagonal, de frente para a câmera, para a parede de água aparecer
+    const dir = V().copy(ctx.camera.position).sub(O);
+    dir.y = 0;
+    if (dir.lengthSq() < 1e-3) dir.set(0, 0, 1);
+    dir.normalize().applyAxisAngle(V(0, 1, 0), (r() < 0.5 ? 1 : -1) * r.range(0.35, 0.8));
+    const perp = V(-dir.z, 0, dir.x);
     const front = (t) => -19 + 3.5 * t;              // posição da crista ao longo de dir (passa no ponto em t ≈ 5,4)
     const height = (t) => (0.7 + 2.9 * smooth(clamp01((t - 0.5) / 4.6))) * (1 - 0.85 * smooth(clamp01((t - 6.3) / 2.6)));
-    const waveU = { uNoise: { value: tex.noise }, uTime: { value: 0 }, uLit: { value: 1.5 } };
-    const wave = new THREE.Mesh(waveGeometry(), new THREE.ShaderMaterial({ uniforms: waveU, vertexShader: WAVE_VERT, fragmentShader: WAVE_FRAG, side: THREE.DoubleSide }));
+    const waveU = Object.assign({}, B.sceneU, { uTime: { value: 0 } });
+    const wave = new THREE.Mesh(waveGeometry(), new THREE.ShaderMaterial({ uniforms: waveU, vertexShader: WAVE_VERT, fragmentShader: WAVE_FRAG(), side: THREE.DoubleSide }));
     wave.rotation.y = Math.atan2(dir.x, dir.z);
     wave.visible = false;
     T.add(piece(wave));
-    const floodU = {
+    const floodU = Object.assign({}, B.sceneU, {
       uNoise: { value: tex.noise }, uTime: { value: 0 }, uFront: { value: -99 }, uA: { value: 0 },
       uO: { value: O.clone() }, uDir: { value: dir.clone() },
-    };
+    });
     const fg = new THREE.PlaneGeometry(44, 44, 1, 1);
     fg.rotateX(-Math.PI / 2);
-    const flood = new THREE.Mesh(fg, new THREE.ShaderMaterial({ uniforms: floodU, vertexShader: WAVE_VERT, fragmentShader: FLOOD_FRAG, ...PREMULT }));
+    const flood = new THREE.Mesh(fg, new THREE.ShaderMaterial({ uniforms: floodU, vertexShader: WAVE_VERT, fragmentShader: FLOOD_FRAG(), ...PREMULT }));
     flood.position.set(O.x, O.y + 0.22, O.z);
     flood.renderOrder = 2;
     flood.visible = false;
@@ -338,9 +310,9 @@
     const pp = V();
     // espuma e borrifo saindo da crista
     T.particles({
-      count: 320, texture: tex.puff, atlas: true, order: 4,
+      count: 620, texture: tex.puff, atlas: true, order: 4,
       colors: [C('#f2fbff', 1.6), C('#c8e6ee', 1.2), C('#8ab8c4', 0.9), C('#5a8894', 0.7), C('#3a5a64', 0.5)],
-      stops: [0.15, 0.45, 0.75], alpha: [0.06, 0.45, 0.7, 0], occ: [0.2, 0.4, 0.75], sizeEase: 1.5, turb: [0.3, 1.2], lit: 0.6,
+      stops: [0.15, 0.45, 0.75], alpha: [0.08, 0.4, 0.42, 0], occ: [0.05, 0.25, 0.7], sizeEase: 1.5, turb: [0.3, 1.2], lit: 0.6,
       spawn(i, p) {
         const t0 = 0.6 + r() * 8;
         const x = r.range(-16, 16);
@@ -432,7 +404,7 @@
     const RISE = 2.6;
     const ERUPT = 3.2;
     const HM = 5.2;
-    const VENT = V(O.x, O.y + HM * 0.72, O.z);
+    const VENT = V(O.x, (ctx.base ?? O.y) + HM * 0.72, O.z);
     const d = V();
     // poeira das encostas enquanto a montanha cresce
     T.particles({
@@ -449,17 +421,9 @@
       },
     });
     // coluna de cinza
-    const ash = T.particles({
-      count: 260, texture: tex.puff, atlas: true, order: 3, swirl: 0.35,
-      colors: [C('#ff8a3a', 2.4), C('#5a3a2e', 0.8), C('#2e2a28', 0.5), C('#242322', 0.45), C('#1c1c1c', 0.42)],
-      stops: [0.06, 0.25, 0.6], alpha: [0.05, 0.6, 0.85, 0], occ: [0.02, 0.15, 1], sizeEase: 1.3, turb: [0.5, 0.5], lit: 0.8,
-      spawn(i, p) {
-        r.disk(d, 0.6);
-        p.x = VENT.x + d.x; p.y = VENT.y; p.z = VENT.z + d.z;
-        p.vx = d.x * 0.6 + r.range(-0.3, 0.3); p.vy = r.range(4, 7); p.vz = d.z * 0.6 + r.range(-0.3, 0.3);
-        p.drag = 0.32; p.ay = 0.05; p.delay = ERUPT + Math.pow(r(), 0.8) * 8; p.life = r.range(5, 7.5);
-        p.s0 = r.range(0.8, 1.2); p.s1 = r.range(3.5, 5.5); p.rot = r() * 6.28; p.spin = r.range(-0.25, 0.25);
-      },
+    const plume = blastVolume(ctx, T, {
+      S: 1.35, at: V(VENT.x, VENT.y - 0.9, VENT.z), mush: true, life: 14 - ERUPT, lift: 1.1, skirt: 0, heat: 0.72, dens: 7, stemW: 1.55,
+      albedo: V(0.115, 0.105, 0.1), core: C('#ffd27a'), mid: C('#ff4a0c'),
     });
     // fonte de lava
     T.particles({
@@ -513,8 +477,10 @@
         bombs.update(t);
         const f = T.frame;
         f.flash = 0; f.shake = 0; f.dim = 1;
-        if (t < 0) { glow.hide(); bolts.hide(); if (flare) flare.hide(); return f; }
+        if (t < 0) { plume.v.hide(); glow.hide(); bolts.hide(); if (flare) flare.hide(); return f; }
         const er = t - ERUPT;
+        plume.update(er, LAVA, 26);
+        if (er > 0) f.smoke = plume.smoke;
         const on = er > 0 ? smooth(clamp01(er / 0.4)) * (1 - smooth(clamp01((t - 12) / 2))) : 0;
         const I = on * (16 + 6 * noise1(t * 7)) + (er > 0 ? keys([[0, 40], [0.5, 10], [2, 0]], er) : 0);
         stage.light(0, V(VENT.x, VENT.y + 1.2, VENT.z), LAVA, I, 12);

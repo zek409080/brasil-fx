@@ -455,10 +455,7 @@
     }
   }
 
-  // ---------------------------------------------------------------- cratera em blocos
-  // O chão num quadrado ao redor do ponto vira colunas de blocos. Na detonação, os blocos
-  // do centro voam em arco e as colunas afundam num perfil de cratera com borda levantada.
-  // A profundidade é só visual (proporcional à "intensidade" do efeito), sem física real.
+  // ---------------------------------------------------------------- blocos soltos
   const BLOCK_VERT = /* glsl */ `
     varying vec3 vWorld;
     varying vec3 vNormal;
@@ -472,9 +469,6 @@
     }
   `;
   const blockFrag = () => B.SCENE_GLSL + /* glsl */ `
-    uniform vec4 uGlow;     // x, z, raio, intensidade (fundo incandescente)
-    uniform vec3 uGlowCol;
-    uniform float uFade;
     varying vec3 vWorld;
     varying vec3 vNormal;
     varying vec3 vCol;
@@ -484,158 +478,37 @@
       vec3 diff;
       vec3 spec;
       sceneLights(vWorld, n, V, 40.0, diff, spec);
-      float top = step(0.5, n.y);
-      vec3 L = (uAmbient * (0.75 + 0.25 * top) + uKeyCol * max(dot(n, uKeyDir), 0.0)) * uDim + diff;
-      vec3 col = min(vCol, vec3(1.0)) * L * (0.72 + 0.28 * top);
+      float up = 0.5 + 0.5 * n.y;
+      float g = texture(uNoise3, vWorld * 1.7).a;
+      vec3 L = (uAmbient * (0.35 + 0.65 * up) + uKeyCol * max(dot(n, uKeyDir), 0.0) * smokeShadow(vWorld) + uKeyCol * vec3(0.10, 0.08, 0.05) * (1.0 - up)) * uDim + diff * 0.22;
+      vec3 col = min(vCol, vec3(1.0)) * (0.7 + 0.6 * g) * L + spec * 0.02;
       // cor acima de 1 = brasa: brilha sem depender da luz (o bloom espalha)
-      col += max(vCol - vec3(1.0), vec3(0.0)) * (0.7 + 0.3 * top);
-      // arestas escuras: leem-se como blocos
-      col += groundFx(vWorld.xz) * 0.5 * top;
-      float r = length(vWorld.xz - uGlow.xy) / max(uGlow.z, 1e-3);
-      col += uGlowCol * uGlow.w * exp(-r * r * 3.0) * (0.4 + 0.6 * top);
+      col += max(vCol - vec3(1.0), vec3(0.0)) * (0.55 + 0.6 * g) * (0.75 + 0.25 * up);
       float fd = distance(vWorld, cameraPosition);
-      col = mix(col, uFogCol, smoothstep(uFog.x, uFog.y, fd));
-      gl_FragColor = vec4(col * uFade, 1.0);
+      if (uSpace < 0.5) col = mix(col, skyColor(normalize(vec3(-V.x, 0.0, -V.z))), smoothstep(uFog.x, uFog.y, fd));
+      gl_FragColor = vec4(col, 1.0);
     }
   `;
 
-  class BlockCrater {
-    constructor({ map, sceneU, origin, k, rng }) {
-      this.map = map;
-      this.u = sceneU;
-      this.k = k;
-      const c = 0.26;
-      const N = 28;
-      this.c = c;
-      this.half = (N * c) / 2;
-      this.R = Math.min(this.half * 0.8, 1.3 + 1.6 * k);
-      this.D = 0.45 + 1.9 * k;
-      this.bottom = -4.5;
-      this.center = new THREE.Vector3(origin.x, 0, origin.z);
-      const cells = [];
-      const col = new THREE.Color();
-      const v = new THREE.Vector3();
-      for (let i = 0; i < N; i++) {
-        for (let j = 0; j < N; j++) {
-          const x = origin.x - this.half + (i + 0.5) * c;
-          const z = origin.z - this.half + (j + 0.5) * c;
-          const land = map.surfaceColor(x, z, v);
-          const jitter = 0.9 + rng() * 0.2;
-          const baseTop = land ? map.H : 0;
-          const r = Math.hypot(x - origin.x, z - origin.z) / this.R;
-          cells.push({ x, z, r, baseTop, color: v.clone().multiplyScalar(jitter), land, seed: rng() });
-        }
-      }
-      this.cells = cells;
-      this.uniforms = Object.assign({}, sceneU, {
-        uGlow: { value: new THREE.Vector4(origin.x, origin.z, this.R * 0.7, 0) },
-        uGlowCol: { value: new THREE.Vector3(3.2, 0.9, 0.2) },
-        uFade: { value: 1 },
-      });
-      const mat = new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader: BLOCK_VERT, fragmentShader: blockFrag() });
-      const box = new THREE.BoxGeometry(1, 1, 1);
-      box.translate(0, 0.5, 0);
-      this.columns = new THREE.InstancedMesh(box, mat, cells.length);
-      this.columns.frustumCulled = false;
-      const scorch = new THREE.Color(0.02, 0.018, 0.016);
-      for (let i = 0; i < cells.length; i++) {
-        col.setRGB(cells[i].color.x, cells[i].color.y, cells[i].color.z);
-        this.columns.setColorAt(i, col);
-        const s = Math.max(0, 1 - cells[i].r * 0.85);
-        cells[i].scorched = col.clone().lerp(scorch, Math.min(1, s * 1.4));
-      }
-      // fragmentos que voam: um por célula de dentro da cratera
-      const flying = cells.filter((q) => q.r < 0.8);
-      this.debris = flying.map((q) => {
-        const a = Math.atan2(q.z - origin.z, q.x - origin.x) + (rng() - 0.5) * 0.6;
-        const out = (2 + rng() * 5) * (0.6 + 0.6 * k) * (1.1 - q.r);
-        return {
-          x: q.x, z: q.z, y: q.baseTop,
-          vx: Math.cos(a) * out, vz: Math.sin(a) * out, vy: (4 + rng() * 6) * (0.6 + 0.5 * k) * (1.2 - q.r),
-          spin: new THREE.Vector3(rng() - 0.5, rng() - 0.5, rng() - 0.5).normalize(), w: 4 + rng() * 10,
-          size: c * (0.55 + rng() * 0.4), delay: q.r * 0.08, color: q.color,
-        };
-      });
-      this.flying = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), mat, Math.max(1, this.debris.length));
-      this.flying.frustumCulled = false;
-      this.debris.forEach((d, i) => {
-        col.setRGB(d.color.x * 0.7, d.color.y * 0.7, d.color.z * 0.7);
-        this.flying.setColorAt(i, col);
-      });
-      this.mesh = new THREE.Group();
-      this.mesh.add(this.columns, this.flying);
-      this._m = new THREE.Matrix4();
-      this._q = new THREE.Quaternion();
-      this._p = new THREE.Vector3();
-      this._s = new THREE.Vector3();
-      this.u.uHole.value.set(origin.x, origin.z, this.half - 0.001, 1);
-      this.lastT = null;
-      this.update(-10);
-    }
-
-    update(t) {
-      if (t === this.lastT) return;
-      this.lastT = t;
-      const dig = t <= 0 ? 0 : easeOutC(Math.min(1, t / 0.45));
-      const m = this._m;
-      const col = new THREE.Color();
-      for (let i = 0; i < this.cells.length; i++) {
-        const q = this.cells[i];
-        let top = q.baseTop;
-        if (q.r < 1) top -= this.D * (1 - q.r * q.r) * dig;
-        else if (q.r < 1.4) top += this.D * 0.22 * Math.sin(((q.r - 1) / 0.4) * Math.PI) * dig;
-        top = Math.max(this.bottom + 0.05, top);
-        const h = top - this.bottom;
-        m.makeScale(this.c * 0.985, h, this.c * 0.985);
-        m.setPosition(q.x, this.bottom, q.z);
-        this.columns.setMatrixAt(i, m);
-        if (q.r < 1.15) {
-          col.setRGB(q.color.x, q.color.y, q.color.z).lerp(q.scorched, dig);
-          this.columns.setColorAt(i, col);
-        }
-      }
-      this.columns.instanceMatrix.needsUpdate = true;
-      this.columns.instanceColor.needsUpdate = true;
-      const g = 9;
-      for (let i = 0; i < this.debris.length; i++) {
-        const d = this.debris[i];
-        const tt = t - d.delay;
-        if (tt <= 0) {
-          m.makeScale(0, 0, 0);
-        } else {
-          const y = d.y + d.vy * tt - 0.5 * g * tt * tt;
-          const s = y < this.bottom + 1 ? 0 : d.size * Math.max(0, 1 - Math.max(0, tt - 1.8) / 1.2);
-          this._q.setFromAxisAngle(d.spin, d.w * tt);
-          this._p.set(d.x + d.vx * tt, y, d.z + d.vz * tt);
-          this._s.setScalar(s);
-          m.compose(this._p, this._q, this._s);
-        }
-        this.flying.setMatrixAt(i, m);
-      }
-      this.flying.instanceMatrix.needsUpdate = true;
-      // fundo incandescente que esfria
-      this.uniforms.uGlow.value.w = t > 0 ? 1.6 * Math.exp(-t / 2.5) * Math.min(1, t / 0.2) : 0;
-    }
-
-    dispose() {
-      this.u.uHole.value.w = 0;
-      this.mesh.removeFromParent();
-      this.columns.geometry.dispose();
-      this.flying.geometry.dispose();
-      this.columns.material.dispose();
-      this.columns.dispose();
-      this.flying.dispose();
-    }
+  /** passe de profundidade para colunas instanciadas: o sombreamento caro roda só no que aparece */
+  function depthPrepass(mesh) {
+    const mat = new THREE.ShaderMaterial({
+      vertexShader: 'invariant gl_Position;\nvoid main() { vec4 w = modelMatrix * instanceMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * viewMatrix * w; }',
+      fragmentShader: 'void main() { gl_FragColor = vec4(1.0); }',
+      colorWrite: false,
+    });
+    const pre = new THREE.InstancedMesh(mesh.geometry, mat, mesh.count);
+    pre.instanceMatrix = mesh.instanceMatrix;
+    pre.frustumCulled = false;
+    pre.renderOrder = -10;
+    mesh.renderOrder = -5;
+    mesh.add(pre);
+    return pre;
   }
-  const easeOutC = (x) => 1 - Math.pow(1 - x, 3);
 
   /** material dos blocos soltos, com a mesma luz do mapa */
   function blockMaterial(sceneU) {
-    const uniforms = Object.assign({}, sceneU, {
-      uGlow: { value: new THREE.Vector4(0, 0, 1, 0) },
-      uGlowCol: { value: new THREE.Vector3(3.2, 0.9, 0.2) },
-      uFade: { value: 1 },
-    });
+    const uniforms = Object.assign({}, sceneU);
     return new THREE.ShaderMaterial({ uniforms, vertexShader: BLOCK_VERT, fragmentShader: blockFrag() });
   }
 
@@ -775,7 +648,7 @@
   /** levanta o chão num cone (vulcão) com uma cratera pequena no cume; nunca abaixa */
   function raiseProfile(top, r, H, base) {
     if (r >= 1) return top;
-    let h = H * Math.pow(1 - r, 1.15);
+    let h = H * Math.pow(1 - r, 1.45);
     if (r < 0.16) h -= H * 0.38 * (1 - r / 0.16);
     return Math.max(top, Math.min(base + H * 1.05, base + h));
   }
@@ -786,5 +659,5 @@
     return out;
   }
 
-  B.parts = { Glow, Dome, Ring, Beam, Lightning, LensFlare, BlockCrater, blockMaterial, DebrisField, craterProfile, raiseProfile, shapeOpts };
+  B.parts = { Glow, Dome, Ring, Beam, Lightning, LensFlare, depthPrepass, blockMaterial, DebrisField, craterProfile, raiseProfile, shapeOpts };
 })();

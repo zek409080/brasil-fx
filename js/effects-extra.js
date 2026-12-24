@@ -355,6 +355,7 @@
     const VIOLET = C('#9a5cff');
     const WHITE = C('#f4ecff');
     const lpos = V();
+    const lens = { pos: HP, r: 1, k: 0 };
     return {
       duration: 12,
       pull: { y: HB, spread: TC - 1.5 },
@@ -373,7 +374,7 @@
         T.tick(t);
         pix.update(t);
         const f = T.frame;
-        f.flash = 0; f.shake = 0; f.dim = 1;
+        f.flash = 0; f.shake = 0; f.dim = 1; f.lens = null;
         diskU.uTime.value = t;
         if (t < 0) {
           coreMesh.visible = false; disk.visible = false; photon.hide(); halo.hide(); burst.hide(); dome.hide(); if (flare) flare.hide();
@@ -386,6 +387,7 @@
         coreMesh.visible = live > 0.01;
         coreMesh.scale.setScalar(Math.max(0.001, RB * live));
         disk.visible = live > 0.01;
+        if (live > 0.02) { lens.r = RB * 1.05 * live; lens.k = 0.85; f.lens = lens; }
         const wob = 1 + 0.03 * Math.sin(t * 7);
         disk.scale.setScalar(Math.max(0.001, 6.5 * live * wob));
         diskU.uI.value = (1.2 + 0.9 * smooth(clamp01((t - TC + 1.5) / 1.5))) * form;

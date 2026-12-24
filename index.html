@@ -11,7 +11,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@500;700;800&family=Instrument+Sans:wght@400;500&family=JetBrains+Mono:wght@400;500&display=swap">
-<link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/style.css?v=9">
 
 <!-- three.js via CDN. O módulo abaixo expõe THREE como global para os scripts clássicos,
      o que permite abrir o site direto pelo arquivo (file://) sem servidor local. -->
@@ -27,25 +27,26 @@
   import * as THREE from 'three';
   import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
   import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-  import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
   import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
   import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
   window.THREE = THREE;
-  window.THREE_ADDONS = { OrbitControls, EffectComposer, RenderPass, UnrealBloomPass, ShaderPass };
+  window.THREE_ADDONS = { OrbitControls, EffectComposer, UnrealBloomPass, ShaderPass };
 </script>
-<script defer src="js/brasil-geo.js"></script>
-<script defer src="js/mundo-geo.js"></script>
-<script defer src="js/util.js"></script>
-<script defer src="js/audio.js"></script>
-<script defer src="js/textures.js"></script>
-<script defer src="js/particles.js"></script>
-<script defer src="js/parts.js"></script>
-<script defer src="js/map.js"></script>
-<script defer src="js/planet.js"></script>
-<script defer src="js/effects.js"></script>
-<script defer src="js/effects-extra.js"></script>
-<script defer src="js/effects-weather.js"></script>
-<script defer src="js/app.js"></script>
+<script defer src="js/brasil-geo.js?v=9"></script>
+<script defer src="js/mundo-geo.js?v=9"></script>
+<script defer src="js/util.js?v=9"></script>
+<script defer src="js/audio.js?v=9"></script>
+<script defer src="js/textures.js?v=9"></script>
+<script defer src="js/env.js?v=9"></script>
+<script defer src="js/volume.js?v=9"></script>
+<script defer src="js/particles.js?v=9"></script>
+<script defer src="js/parts.js?v=9"></script>
+<script defer src="js/map.js?v=9"></script>
+<script defer src="js/planet.js?v=9"></script>
+<script defer src="js/effects.js?v=9"></script>
+<script defer src="js/effects-extra.js?v=9"></script>
+<script defer src="js/effects-weather.js?v=9"></script>
+<script defer src="js/app.js?v=9"></script>
 </head>
 <body>
 <canvas id="stage" aria-label="Mapa 3D do Brasil. Arraste para girar, role ou use pinça para aproximar, clique ou toque para marcar um ponto."></canvas>
@@ -192,13 +193,22 @@
         <small>O chão vira blocos que voam e afundam. Ficam salvas: exploda de novo no mesmo lugar para cavar mais. Profundidade só visual</small>
       </span>
     </label>
+    <div class="seg-row">
+      <span id="segQ">Qualidade</span>
+      <div class="seg" role="group" aria-labelledby="segQ">
+        <button type="button" data-quality="auto" aria-pressed="true">Auto</button>
+        <button type="button" data-quality="ultra" aria-pressed="false">Ultra</button>
+        <button type="button" data-quality="media" aria-pressed="false">Média</button>
+        <button type="button" data-quality="leve" aria-pressed="false">Leve</button>
+      </div>
+    </div>
     <div class="slider-row settings-light">
       <label for="optLight">Intensidade da luz</label>
       <input class="range" id="optLight" type="range" min="50" max="250" step="5" value="130">
       <output id="optLightOut" for="optLight">130%</output>
     </div>
     <button class="btn-ghost settings-reset" id="btnResetCraters" type="button">Restaurar terreno (apagar crateras salvas)</button>
-    <p class="settings-keys mono">Espaço pausa · R repete · Backspace limpa o ponto · T reseta o mapa · M silencia · 1–9 efeitos · G globo</p>
+    <p class="settings-keys mono">Espaço pausa · R repete · Backspace limpa o ponto · T reseta o mapa · M silencia · 1–9 efeitos · G globo · H hora do dia</p>
   </div>
 
   <div class="editor" id="editor" hidden>
@@ -239,6 +249,11 @@
   <div class="viewswitch glass" role="group" aria-label="Visualização">
     <button type="button" id="viewMap" aria-pressed="true">Mapa 3D</button>
     <button type="button" id="viewGlobe" aria-pressed="false">Globo</button>
+  </div>
+  <div class="timeswitch glass" role="group" aria-label="Hora do dia">
+    <button type="button" data-time="dia" aria-pressed="false" aria-label="Dia" title="Dia (H)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M18.4 5.6l-1.6 1.6M7.2 16.8l-1.6 1.6"/></svg></button>
+    <button type="button" data-time="tarde" aria-pressed="true" aria-label="Entardecer" title="Entardecer (H)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 16a5 5 0 0 1 10 0M3 16h1.8M19.2 16H21M12 6.5V9M5.8 9.8l1.5 1.5M18.2 9.8l-1.5 1.5M4 19.5h16"/></svg></button>
+    <button type="button" data-time="noite" aria-pressed="false" aria-label="Noite" title="Noite (H)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 14.2A8 8 0 0 1 9.8 4.5a8 8 0 1 0 9.7 9.7z"/></svg></button>
   </div>
 
   <p class="fiction-strip" role="note">Experiência fictícia · apenas efeitos visuais · sem cálculos reais de alcance ou danos</p>
