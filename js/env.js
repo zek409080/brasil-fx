@@ -106,7 +106,7 @@
   const CERRADO = [[-14, -49, 7, 6.5], [-18, -46, 4, 5]];
   const CAATINGA = [[-9, -40.5, 5, 4.5]];
   const PAMPA = [[-32, -56, 5, 6]];
-  const PANTANAL = [[-18, -57, 2.6, 1.8]];
+  const PANTANAL = [[-17.6, -57.2, 3.6, 2.6]];
   const ICE = [[73, -40, 11, 15], [79, 95, 3, 12], [79, 20, 3, 8]];
   const RANGES = [ // [altura, largura em graus, pontos]
     [3.0, 2.6, [[10, -73], [1, -78], [-9, -77], [-15, -72], [-21, -67.5], [-33, -70], [-42, -72], [-51, -73]]],
@@ -133,7 +133,7 @@
   ];
   const C = {
     jungle: [0.017, 0.046, 0.016], atlantic: [0.022, 0.054, 0.018], savanna: [0.105, 0.102, 0.046], cerrado: [0.062, 0.080, 0.031],
-    caatinga: [0.150, 0.122, 0.070], pampa: [0.085, 0.125, 0.036], pantanal: [0.050, 0.092, 0.040], temperate: [0.060, 0.092, 0.030],
+    caatinga: [0.150, 0.122, 0.070], pampa: [0.085, 0.125, 0.036], pantanal: [0.068, 0.100, 0.034], temperate: [0.060, 0.092, 0.030],
     boreal: [0.024, 0.044, 0.024], tundra: [0.135, 0.120, 0.085], desert: [0.430, 0.275, 0.135], rock: [0.150, 0.128, 0.105], ice: [0.47, 0.53, 0.61],
   };
   const lerp3 = (a, b, t) => { a[0] += (b[0] - a[0]) * t; a[1] += (b[1] - a[1]) * t; a[2] += (b[2] - a[2]) * t; };
@@ -187,7 +187,7 @@
     lerp3(c, C.caatinga, caa);
     lerp3(c, C.jungle, jun);
     lerp3(c, C.atlantic, blob(ATLANTIC, lat, lon, n));
-    lerp3(c, C.pantanal, blob(PANTANAL, lat, lon, n));
+    lerp3(c, C.pantanal, blob(PANTANAL, lat, lon, n * 1.6 + n2 * 0.8) * 0.75);
     lerp3(c, C.desert, des);
     const mt = range(lat, lon);
     const rough = Math.max(0, n2 + 0.5);

@@ -4,14 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Brasil FX</title>
-<meta name="description" content="Estúdio de efeitos visuais fictícios sobre um mapa 3D do Brasil. Experiência fictícia: não há cálculos reais de alcance ou danos.">
+<meta name="description" content="Estúdio de efeitos visuais fictícios sobre um mapa 3D do Brasil e do mundo. Experiência fictícia: não há cálculos reais de alcance ou danos.">
 <meta name="theme-color" content="#05090e">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2305090e'/%3E%3Ccircle cx='16' cy='17' r='7' fill='%23ffae42'/%3E%3Ccircle cx='16' cy='17' r='3.2' fill='%23fff3da'/%3E%3Cpath d='M16 3v5M16 26v3M4 17h4M24 17h4M7.5 8.5l3 3M21.5 22.5l2 2M24.5 8.5l-3 3' stroke='%23ffae42' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@500;700;800&family=Instrument+Sans:wght@400;500&family=JetBrains+Mono:wght@400;500&display=swap">
-<link rel="stylesheet" href="css/style.css?v=10">
+<link rel="stylesheet" href="css/style.css?v=11">
 
 <!-- three.js via CDN. O módulo abaixo expõe THREE como global para os scripts clássicos,
      o que permite abrir o site direto pelo arquivo (file://) sem servidor local. -->
@@ -19,7 +19,7 @@
 /* se algum arquivo falhar no caminho, tenta de novo uma vez antes de avisar */
 window.addEventListener('error', function (e) {
   var t = e.target;
-  if (!t || t.tagName !== 'SCRIPT' || !t.src) return;
+  if (!t || t.tagName !== 'SCRIPT') return; // sem src = o módulo que traz o three.js
   var k = 'bfx-retry';
   try { if (!sessionStorage.getItem(k)) { sessionStorage.setItem(k, '1'); setTimeout(function () { location.reload(); }, 600); return; } sessionStorage.removeItem(k); } catch (x) {}
   var l = document.getElementById('loading');
@@ -40,30 +40,32 @@ window.addEventListener('error', function (e) {
   window.THREE = THREE;
   window.THREE_ADDONS = { OrbitControls };
 </script>
-<script defer src="js/brasil-geo.js?v=10"></script>
-<script defer src="js/mundo-geo.js?v=10"></script>
-<script defer src="js/util.js?v=10"></script>
-<script defer src="js/audio.js?v=10"></script>
-<script defer src="js/textures.js?v=10"></script>
-<script defer src="js/env.js?v=10"></script>
-<script defer src="js/volume.js?v=10"></script>
-<script defer src="js/rt.js?v=10"></script>
-<script defer src="js/ocean.js?v=10"></script>
-<script defer src="js/gfx.js?v=10"></script>
-<script defer src="js/particles.js?v=10"></script>
-<script defer src="js/parts.js?v=10"></script>
-<script defer src="js/map.js?v=10"></script>
-<script defer src="js/planet.js?v=10"></script>
-<script defer src="js/effects.js?v=10"></script>
-<script defer src="js/effects-extra.js?v=10"></script>
-<script defer src="js/effects-weather.js?v=10"></script>
-<script defer src="js/effects-plus.js?v=10"></script>
-<script defer src="js/weather.js?v=10"></script>
-<script defer src="js/studio.js?v=10"></script>
-<script defer src="js/app.js?v=10"></script>
+<script defer src="js/brasil-geo.js?v=11"></script>
+<script defer src="js/mundo-geo.js?v=11"></script>
+<script defer src="js/util.js?v=11"></script>
+<script defer src="js/audio.js?v=11"></script>
+<script defer src="js/textures.js?v=11"></script>
+<script defer src="js/env.js?v=11"></script>
+<script defer src="js/volume.js?v=11"></script>
+<script defer src="js/world.js?v=11"></script>
+<script defer src="js/rt.js?v=11"></script>
+<script defer src="js/ocean.js?v=11"></script>
+<script defer src="js/gfx.js?v=11"></script>
+<script defer src="js/particles.js?v=11"></script>
+<script defer src="js/parts.js?v=11"></script>
+<script defer src="js/water.js?v=11"></script>
+<script defer src="js/map.js?v=11"></script>
+<script defer src="js/planet.js?v=11"></script>
+<script defer src="js/effects.js?v=11"></script>
+<script defer src="js/effects-extra.js?v=11"></script>
+<script defer src="js/effects-weather.js?v=11"></script>
+<script defer src="js/effects-plus.js?v=11"></script>
+<script defer src="js/weather.js?v=11"></script>
+<script defer src="js/studio.js?v=11"></script>
+<script defer src="js/app.js?v=11"></script>
 </head>
 <body>
-<canvas id="stage" aria-label="Mapa 3D do Brasil. Arraste para girar, role ou use pinça para aproximar, clique ou toque para marcar um ponto."></canvas>
+<canvas id="stage" aria-label="Mapa 3D do mundo. Arraste para girar, role ou use pinça para aproximar, clique ou toque para marcar um ponto."></canvas>
 
 <div class="letterbox letterbox--top" aria-hidden="true"></div>
 <div class="letterbox letterbox--bottom" aria-hidden="true"></div>
@@ -76,7 +78,7 @@ window.addEventListener('error', function (e) {
 <div class="hud" id="hud">
   <header class="slate">
     <div class="brand" aria-label="Brasil FX">Brasil<b>FX</b></div>
-    <p class="tagline">Estúdio de efeitos visuais sobre o mapa do Brasil</p>
+    <p class="tagline">Estúdio de efeitos visuais sobre o mapa do mundo</p>
     <span class="badge-fiction" role="note">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.6v.4"/></svg>
       Experiência fictícia
@@ -252,7 +254,7 @@ window.addEventListener('error', function (e) {
   <div class="intro-card glass" role="dialog" aria-modal="true" aria-labelledby="introTitle" aria-describedby="introText">
     <p class="intro-eyebrow mono">Brasil FX · Estúdio de efeitos</p>
     <h1 id="introTitle">Bem-vindo ao set</h1>
-    <p id="introText">Escolha um ponto no mapa 3D do Brasil ou em qualquer lugar do globo, escolha um efeito e rode uma tomada cinematográfica, com contagem regressiva e som.</p>
+    <p id="introText">Escolha um ponto em qualquer lugar do mundo, no mapa 3D ou no globo, escolha um efeito e rode uma tomada cinematográfica, com contagem regressiva e som.</p>
     <div class="intro-fiction">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.6v.4"/></svg>
       <p><strong>Tudo aqui é fictício.</strong> Tamanhos, cores e sons são escolhas artísticas. O site não calcula alcance, energia ou danos de nada real.</p>

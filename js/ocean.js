@@ -245,6 +245,33 @@
   };
 
   // deslocamento (vértice) e inclinação/espuma/variância (pixel)
+  /** malha do mar com miolo uniforme (passo dx até core) que vai abrindo até o horizonte; sem emendas */
+  B.oceanPatch = function (dx, core, grow, far) {
+    const half = [0];
+    let st = dx;
+    while (half[half.length - 1] < far) { const x = half[half.length - 1]; if (x >= core) st *= grow; half.push(x + st); }
+    const ax = [...half.slice(1).reverse().map((v) => -v), ...half];
+    const n = ax.length;
+    const pos = new Float32Array(n * n * 3);
+    for (let j = 0, o = 0; j < n; j++) for (let i = 0; i < n; i++, o += 3) { pos[o] = ax[i]; pos[o + 2] = ax[j]; }
+    const idx = new Uint32Array((n - 1) * (n - 1) * 6);
+    // de dentro para fora, para o que está perto cobrir o que está longe
+    const mid = (n - 1) >> 1;
+    let o = 0;
+    for (let r = 0; r < mid; r++) {
+      const lo = mid - 1 - r, hi = mid + r;
+      for (let j = lo; j <= hi; j++) {
+        for (let i = lo; i <= hi; i += j === lo || j === hi || i === hi ? 1 : Math.max(1, hi - lo)) {
+          const a = j * n + i, b = a + 1, c = a + n, d = c + 1;
+          idx[o++] = a; idx[o++] = c; idx[o++] = b; idx[o++] = b; idx[o++] = c; idx[o++] = d;
+        }
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setIndex(new THREE.BufferAttribute(idx.subarray(0, o), 1));
+    return g;
+  };
   B.OCEAN_V = /* glsl */ `
     uniform sampler2D uD0;
     uniform sampler2D uD1;

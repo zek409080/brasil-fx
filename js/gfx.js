@@ -552,6 +552,7 @@
       sceneU.uFrame.value = this.frame % 4096;
       B.updateSky(R, sceneU, sceneU.uTime.value);
       if (st.ocean) st.ocean.update(st.dt);
+      if (st.water) st.water.update(st.wdt, st.wx, st.wz, st.wcam);
 
       // desvio de subpixel
       const n = Math.ceil(8 * Math.pow(this.ow / this.iw, 2)) + 8;

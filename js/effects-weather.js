@@ -291,6 +291,16 @@
     dir.y = 0;
     if (dir.lengthSq() < 1e-3) dir.set(0, 0, 1);
     dir.normalize().applyAxisAngle(V(0, 1, 0), (r() < 0.5 ? 1 : -1) * r.range(0.35, 0.8));
+    if (ctx.isSea) {
+      // a onda vem do mar para a terra, se houver mar por perto
+      let sx = 0, sz = 0, n = 0;
+      for (let k = 0; k < 96; k++) {
+        const a = (k / 24) * Math.PI * 2, d = 6 + 4 * Math.floor(k / 24);
+        if (ctx.isSea(O.x + Math.cos(a) * d, O.z + Math.sin(a) * d)) { sx += Math.cos(a); sz += Math.sin(a); n++; }
+      }
+      const l = Math.hypot(sx, sz);
+      if (n && l / n > 0.12) dir.set(-sx / l, 0, -sz / l);
+    }
     const perp = V(-dir.z, 0, dir.x);
     const front = (t) => -19 + 3.5 * t;              // posição da crista ao longo de dir (passa no ponto em t ≈ 5,4)
     const height = (t) => (0.7 + 2.9 * smooth(clamp01((t - 0.5) / 4.6))) * (1 - 0.85 * smooth(clamp01((t - 6.3) / 2.6)));
@@ -298,6 +308,7 @@
     const wave = new THREE.Mesh(waveGeometry(), new THREE.ShaderMaterial({ uniforms: waveU, vertexShader: WAVE_VERT, fragmentShader: WAVE_FRAG(), side: THREE.DoubleSide }));
     wave.rotation.y = Math.atan2(dir.x, dir.z);
     wave.visible = false;
+    const phys = ctx.water;          // com a física ligada a onda é água simulada
     T.add(piece(wave));
     const floodU = Object.assign({}, B.sceneU, {
       uNoise: { value: tex.noise }, uTime: { value: 0 }, uFront: { value: -99 }, uA: { value: 0 },
@@ -357,7 +368,8 @@
     }
     const WATER = C('#5ad2e0');
     return {
-      duration: 12,
+      duration: phys ? 15 : 12,
+      wet: true,
       hits,
       sound(tDet) {
         const a = ctx.audio;
@@ -374,26 +386,30 @@
         waveU.uTime.value = t;
         floodU.uTime.value = t;
         const live = t > -1 && t < 10.5;
-        wave.visible = live;
-        if (live) {
+        wave.visible = live && !phys;
+        if (phys) {
+          const tt = Math.max(t, 0);
+          if (t > 0.05 && t < 8.4) phys.ridge({ x: O.x + dir.x * front(tt), z: O.z + dir.z * front(tt), dx: dir.x, dz: dir.z, h: height(tt) * smooth(clamp01(tt / 1.2)) * (1 - smooth(clamp01((t - 7.2) / 1.2))), v: 3.5, half: 21, base: (ctx.base || 0) - (ctx.level || 0) });
+          else phys.ridge(null);
+        } else if (live) {
           const h = height(Math.max(t, 0));
           const s = front(Math.max(t, 0));
           wave.position.copy(O).addScaledVector(dir, s);
           wave.position.y = O.y - 0.2;
           wave.scale.set(1, h, 0.75 + 0.3 * h);
         }
-        flood.visible = t > 2 && t < 12;
+        flood.visible = !phys && t > 2 && t < 12;
         floodU.uFront.value = front(Math.max(t, 0)) - 0.5;
         floodU.uA.value = smooth(clamp01((t - 2) / 1.5)) * (1 - smooth(clamp01((t - 7.5) / 4)));
         flood.position.y = O.y + 0.1 + 0.35 * floodU.uA.value;
         const near = 1 - clamp01(Math.abs(front(t)) / 9);
-        stage.wave(0, O.x - dir.x * 2, O.z - dir.z * 2, Math.max(0.1, front(t) + 19), 0.35 * clamp01(t / 2) * (1 - clamp01((t - 9) / 2)), 0.9, WATER);
+        if (!phys) stage.wave(0, O.x - dir.x * 2, O.z - dir.z * 2, Math.max(0.1, front(t) + 19), 0.35 * clamp01(t / 2) * (1 - clamp01((t - 9) / 2)), 0.9, WATER);
         stage.light(0, V(O.x, O.y + 4, O.z).addScaledVector(dir, front(t) - 1), WATER, 3 * near, 10);
         f.dim = 1 - 0.2 * near;
         f.shake = reduced ? 0 : 0.7 * near * near;
         return f;
       },
-      dispose() { T.dispose(); },
+      dispose() { if (phys) phys.ridge(null); T.dispose(); },
     };
   }
 

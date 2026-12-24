@@ -568,7 +568,7 @@
       this._c.setRGB(d.cr + (6.5 - d.cr) * h, d.cg + (2.1 - d.cg) * h, d.cb + (0.5 - d.cb) * h);
     }
 
-    update(t, groundAt) {
+    update(t, groundAt, hook) {
       this.mesh.visible = this.list.length > 0;
       if (!this.list.length) return;
       const g = 9;
@@ -602,8 +602,10 @@
           pz = d.z + d.vz * tt;
           const ground = groundAt(px, pz);
           if (y < ground + d.size * 0.5 && tt > 0.1) {
+            if (!d.hit) { d.hit = tt; if (hook && hook.water && hook.water.on) hook.water.drop(px, pz, d.size); }
             if (d.water) { this.mesh.setMatrixAt(d.slot, m.makeScale(0, 0, 0)); continue; }
             y = ground + d.size * 0.5;
+            if (hook && hook.isSea && hook.isSea(px, pz)) y -= d.size * 0.35 + Math.max(0, tt - d.hit - 0.5) * 0.35;   // boia e afunda
             spin = d.w * Math.max(0.1, (d.vy / g) * 2);
           }
           const life = d.water ? 1.6 : 3.4;

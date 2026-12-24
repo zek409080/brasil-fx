@@ -1,6 +1,6 @@
 # Brasil FX
 
-Estúdio de **efeitos visuais fictícios** sobre um mapa 3D do Brasil. Você escolhe um ponto no mapa, escolhe um efeito e roda uma "tomada" cinematográfica com contagem regressiva, clarão, onda de choque, partículas, fumaça, luzes dinâmicas e som sincronizado.
+Estúdio de **efeitos visuais fictícios** sobre um mapa 3D do mundo inteiro, com o Brasil em destaque. Você escolhe um ponto no mapa, escolhe um efeito e roda uma "tomada" cinematográfica com contagem regressiva, clarão, onda de choque, partículas, fumaça, luzes dinâmicas e som sincronizado.
 
 > Experiência fictícia: tamanhos, cores, tempos e sons são escolhas artísticas. O site não calcula alcance, energia ou danos de nada real.
 
@@ -36,11 +36,13 @@ Estúdio de **efeitos visuais fictícios** sobre um mapa 3D do Brasil. Você esc
 | Mostrar FPS | `F` | Ajustes > Imagem |
 | Trocar a hora (dia, tarde, noite) | `H` | botões ☀ |
 | Mapa / globo | `G` | botão **Globo** |
+| Brasil / mundo inteiro | clicar em **Mapa 3D** de novo | igual |
+| Mexer na água | passar o mouse sobre o mar | |
 
 **Ajustes** tem três abas:
 
 - **Imagem:** qualidade, resolução (até 4K), alvo de quadros (60, 120 ou 180), reconstrução, ray tracing (desligado, ligado, ultra), fumaça, luz das explosões, bloom, saturação, contraste, temperatura, efeitos de lente e medidor de FPS.
-- **Cena:** hora do dia, relógio que anda sozinho, clima (céu limpo, nuvens, nublado, chuva, tempestade, neve, neblina), agitação do mar, vento e direção, densidade da fumaça, quantidade de faíscas e cubos, nomes e divisas, crateras.
+- **Cena:** hora do dia, relógio que anda sozinho, clima (céu limpo, nuvens, nublado, chuva, tempestade, neve, neblina), agitação do mar, física da água (desligada, ligada, alta), vento e direção, densidade da fumaça, quantidade de faíscas e cubos, nomes e divisas, crateras.
 - **Câmera:** enquadramento (Cinema, Órbita, Helicóptero, Travelling, Rente ao chão, Aérea, De cima, Livre), câmera lenta, tremor, abertura da lente, foto em 4K, gravação de vídeo e "Reduzir efeitos visuais" (vem ligado para quem usa *reduzir movimento* no sistema).
 
 ## Efeitos
@@ -63,7 +65,7 @@ Estúdio de **efeitos visuais fictícios** sobre um mapa 3D do Brasil. Você esc
 | FX-14 | Explosão de pixels | A bola de fogo inteira é feita de cubos brilhantes, com anel de pixels ciano |
 | FX-15 | Buraco negro | Núcleo escuro com disco de luz que suga poeira e blocos do chão e colapsa num estouro violeta |
 | FX-16 | Tornado (evento) | Nuvem de tempestade com raios e um funil de vento que anda pelo chão sugando os blocos |
-| FX-17 | Tsunami (evento) | Uma parede de água vem do mar, quebra sobre o ponto, alaga a área e arrasta blocos |
+| FX-17 | Tsunami (evento) | Uma parede de água simulada vem do mar, passa por cima da costa, alaga a terra, arrasta blocos e escorre de volta em cachoeiras |
 | FX-18 | Vulcão (evento) | O chão sobe numa montanha que entra em erupção: lava, bombas em cubos, cinza e raios |
 | FX-19 | Terremoto (evento) | Tremor forte, ondas sísmicas e fendas que se abrem em linhas |
 | FX-20 | Ataque alienígena (evento) | Nave-mãe com raio trator que puxa blocos; naves menores atiram lasers |
@@ -82,9 +84,22 @@ O botão **Criar meu efeito** abre um editor com nome, três cores (núcleo, cha
 
 ## Mapa em blocos e crateras
 
-O Brasil é montado com cerca de 38 mil blocos no computador (16 mil no celular), com relevo leve. As divisas e o litoral aparecem nas bordas dos próprios blocos. Com **Cratera em blocos** ligada (Ajustes), cada explosão arranca os blocos do centro (os do meio saem em brasa e esfriam no ar) e afunda o terreno numa cratera em degraus.
+O mapa plano tem **o mundo inteiro**: cerca de 1 milhão de blocos no computador (430 mil no celular), com relevo leve, todos os países, os estados do Brasil e os nomes. Dá para explodir em qualquer lugar. O mapa abre no Brasil; clicar em **Mapa 3D** de novo afasta até o mundo todo. As divisas e o litoral aparecem nas bordas dos próprios blocos. De longe os blocos são agrupados em blocos maiores (quatro níveis de detalhe). Com **Cratera em blocos** ligada (Ajustes), cada explosão arranca os blocos do centro (os do meio saem em brasa e esfriam no ar) e afunda o terreno numa cratera em degraus.
 
 **As crateras ficam salvas no navegador**: continuam lá ao recarregar a página. Explodir de novo no mesmo lugar **cava mais fundo**, inclusive abaixo do nível do mar, até um fundo máximo. Ao fim de cada tomada aparece quantos blocos de fundo a cratera tem. **Limpar** só tira o ponto; para apagar as crateras use o botão **Resetar mapa** (ao lado da lixeira, ou tecla `T`). A profundidade é **só visual**, proporcional à intensidade artística do efeito, e não representa nenhuma força real.
+
+## Física da água
+
+A água em volta do ponto que a câmera olha é **simulada na placa de vídeo** (`js/water.js`, equações de águas rasas), no mapa e no globo:
+
+- as ondas batem na costa, voltam e fazem espuma onde quebram;
+- uma explosão no mar abre um buraco na água, que se fecha e solta anéis de onda;
+- cratera aberta na beira do mar **alaga** e continua alagada; a chuva também enche crateras;
+- o tsunami passa por cima da costa, inunda a terra e escorre de volta pelas paredes dos blocos;
+- o buraco negro puxa e gira a água; blocos que caem no mar fazem ondas e boiam ou afundam;
+- no mapa plano, o mouse deixa um rastro ao passar sobre o mar.
+
+É uma simulação para imagem, sem unidades reais. Fora da área simulada o mar usa só as ondas por FFT. Em **Ajustes > Cena > Física da água** dá para desligar ou aumentar a resolução.
 
 ## Ray tracing, 4K e imagem
 
@@ -97,14 +112,14 @@ O navegador **não dá acesso ao hardware de ray tracing** da placa (RTX / Ray A
 - **Céu** (`js/env.js`): espalhamento da luz na atmosfera conforme a hora (0 a 24 h), nuvens, estrelas e lua.
 - **Lente:** íris automática que fecha no clarão e reabre devagar, onda de choque que entorta a imagem, ar quente, raios de luz, bloom, lente gravitacional no buraco negro.
 
-As formas, cores e tempos são artísticos. Medido numa Radeon RX 6800 XT com saída em 4K e ray tracing ligado: média de 84 a 102 fps nos efeitos mais pesados. Placas mais fracas usam 1080p ou 1440p em Auto; no celular o ray tracing vem desligado.
+As formas, cores e tempos são artísticos. Medido numa Radeon RX 6800 XT com saída em 4K e ray tracing ligado: média de 100 a 111 fps com nuclear, tsunami e buraco negro e a física da água ligada. Placas mais fracas usam 1080p ou 1440p em Auto; no celular o ray tracing vem desligado.
 
 ## Eventos
 
 Os efeitos marcados como **evento** mexem no terreno de um jeito próprio, sempre só visual:
 
 - **Tornado:** deixa um rastro por onde o funil passa, com os blocos sugados em espiral para cima.
-- **Tsunami:** a frente da onda arrasta os blocos para a frente.
+- **Tsunami:** vem do mar para a terra (se houver mar por perto), e a frente da onda arrasta os blocos.
 - **Vulcão:** levanta uma montanha de blocos com cratera no topo.
 - **Terremoto:** abre fendas fundas em linhas, com degraus.
 - **Ataque alienígena:** abre um buraco com o raio trator e crateras onde os lasers acertam.
@@ -117,15 +132,15 @@ No editor (**Criar meu efeito**), o controle **Potência** vai de Normal a **Rid
 
 ## Chegar como míssil
 
-A opção **Chegar como míssil** (abaixo da lista de efeitos) vale para qualquer efeito: durante a contagem, um projétil fictício sobe em arco, com rastro de fumaça e som de aproximação, e chega ao ponto no momento da detonação. Dá para marcar pontos no Brasil ou no mar perto dele.
+A opção **Chegar como míssil** (abaixo da lista de efeitos) vale para qualquer efeito: durante a contagem, um projétil fictício sobe em arco, com rastro de fumaça e som de aproximação, e chega ao ponto no momento da detonação. Dá para marcar qualquer ponto do mapa ou do globo.
 
 ## Globo em blocos (qualquer lugar do planeta)
 
 O botão **Globo** (ou a tecla `G`) mostra a Terra inteira feita de blocos, bem maior que o globo antigo: cerca de 113 mil colunas no computador e 32 mil no celular, com os países do mundo e os estados do Brasil. O mar também é quadriculado. Passe o mouse para ver o nome do país ou do oceano.
 
-Clique ou toque em **qualquer lugar**, terra ou mar. O planeta gira até o ponto ficar à sua frente e a câmera desce até ele. Aí é só escolher o efeito (inclusive o nuclear e os seus) e iniciar, com ou sem **Chegar como míssil**. Na terra, os blocos voam e fica uma cratera que se acumula com as próximas e fica salva. No mar, sobem cubos de água e não há cratera. Clique em **Globo** de novo para afastar e ver o planeta inteiro. **Aleatório** sorteia um ponto em terra firme.
+Clique ou toque em **qualquer lugar**, terra ou mar. O planeta gira até o ponto ficar à sua frente e a câmera desce até ele. Aí é só escolher o efeito (inclusive o nuclear e os seus) e iniciar, com ou sem **Chegar como míssil**. Na terra, os blocos voam e fica uma cratera que se acumula com as próximas e fica salva. No mar, a água reage e não há cratera. Clique em **Globo** de novo para afastar e ver o planeta inteiro. **Aleatório** sorteia um ponto em terra firme.
 
-O mapa do Brasil e o planeta têm crateras separadas. Tudo continua **só visual**, sem cálculo de força, alcance ou danos.
+O mapa plano e o planeta têm crateras separadas. Tudo continua **só visual**, sem cálculo de força, alcance ou danos.
 
 "Repetir" reproduz a mesma tomada quadro a quadro (mesma semente aleatória). "Nova simulação" gera uma variação.
 
@@ -146,12 +161,14 @@ js/env.js           ruído 3D, biomas, clima, hora do dia e céu físico
 js/volume.js        fogo e fumaça volumétricos
 js/rt.js            ray tracing por software: sombras, luz indireta e reflexos
 js/ocean.js         ondas por FFT e sombreamento da água
+js/water.js         física da água (águas rasas na GPU), espuma e respingos
+js/world.js         países e estados numa grade só, para o mapa e o globo
 js/gfx.js           ordem dos passes, reconstrução em 4K, resolução dinâmica, bloom, íris e lente
 js/weather.js       chuva, neve, relâmpagos e som ambiente
 js/studio.js        painel de ajustes em abas
 js/particles.js     partículas na GPU com movimento analítico no shader
 js/parts.js         clarões, domo de choque, anéis, raios, feixes, reflexos de lente
-js/map.js           mapa 3D, oceano com graticulado, luzes e ondas do "palco"
+js/map.js           mapa do mundo em blocos, níveis de detalhe, mar, enchente e crateras
 js/planet.js        planeta em blocos (esfera-cubo), crateras e destroços em qualquer ponto
 js/mundo-geo.js     países do mundo (Natural Earth 1:110m)
 js/effects.js       os efeitos FX-01 a FX-12 e o construtor do editor (com potência)

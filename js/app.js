@@ -12,11 +12,11 @@
     loadingText.textContent = msg;
   }
 
-  if (!window.THREE || !window.THREE_ADDONS || !B.BrazilMap || !B.EFFECTS || !B.Particles) {
+  if (!window.THREE || !window.THREE_ADDONS || !B.WorldMap || !B.EFFECTS || !B.Particles) {
     fail('Não foi possível carregar o motor 3D. O three.js vem de cdn.jsdelivr.net: verifique a conexão com a internet e recarregue a página.');
     return;
   }
-  if (!window.BRASIL_GEO) {
+  if (!window.BRASIL_GEO || !window.MUNDO_GEO) {
     fail('Os dados do mapa não foram encontrados (js/brasil-geo.js).');
     return;
   }
@@ -62,6 +62,7 @@
     scale: ['auto', '0.5', '0.67', '1'].includes(saved.scale) ? saved.scale : 'auto',
     fps: [60, 120, 180].includes(saved.fps) ? saved.fps : 60,
     rt: [0, 1, 2].includes(saved.rt) ? saved.rt : isMobile ? 0 : 1,
+    water: [0, 1, 2].includes(saved.water) ? saved.water : 1,
     vol: [0, 1, 2, 3].includes(saved.vol) ? saved.vol : isMobile ? 0 : 2,
     sat: num(saved.sat, 1, 0, 1.6), contrast: num(saved.contrast, 0.12, 0, 0.8), temp: num(saved.temp, 0, -1, 1), bloom: num(saved.bloom, 1, 0, 2.5),
     lensfx: saved.lensfx !== false, showFps: !!saved.showFps,
@@ -96,7 +97,7 @@
   B.renderer = renderer;
   const gpuName = (() => { const g = renderer.getContext(); const e = g.getExtension('WEBGL_debug_renderer_info'); return e ? String(g.getParameter(e.UNMASKED_RENDERER_WEBGL)) : ''; })();
   /** placas que seguram 4K reconstruído com folga */
-  const strongGPU = !isMobile && /RTX|RX (5[67]|6[6-9]|7|9)\d|Arc|Apple M\d|GTX 1[06][78]0|Radeon VII|Quadro/i.test(gpuName);
+  const strongGPU = B.strongGPU = !isMobile && /RTX|RX (5[67]|6[6-9]|7|9)\d|Arc|Apple M\d|GTX 1[06][78]0|Radeon VII|Quadro/i.test(gpuName);
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.25, 2600);
@@ -182,6 +183,13 @@
     const halfH = Math.atan(Math.tan(halfV) * aspect);
     return (20.5 * (map ? map.S : 2)) / Math.sin(Math.min(halfV, halfH));
   }
+  /** câmera para ver o mundo inteiro no mapa plano */
+  const worldFit = () => (fitRadius() * 330) / 41 * 0.5 + 60;
+  const maxDist = () => Math.max(95, fitRadius() * 1.2, worldFit() * 1.15);
+  const mapHome = (time, phi = 0.74) => flyTo(tmpV2.set(0, 0, 1.5), fitRadius(), phi, 0, time);
+  function mapWorld(time) {
+    flyTo(tmpV2.set((map.minX + map.maxX) / 2, 0, map.pz(12)), worldFit(), 0.5, 0, time);
+  }
   function takeRadius() { return camera.aspect < 0.8 ? 27 : 21; }
 
   // centro óptico deslocado: o mapa fica centrado na área livre (fora do painel/gaveta)
@@ -229,7 +237,7 @@
     updateViewOffsetTarget(true);
     const o = outSize(w, h);
     gfx.setSize(o[0], o[1]);
-    if (view !== 'globe') controls.maxDistance = Math.max(95, fitRadius() * 1.2);
+    if (view !== 'globe') controls.maxDistance = maxDist();
     placeIndicator(true);
   }
 
@@ -290,8 +298,8 @@
       if (t.length() > planet.R + 12) t.setLength(planet.R + 12);
     } else {
       if (map) {
-        t.x = clamp(t.x, map.minX - 4, map.maxX + 4);
-        t.z = clamp(t.z, map.minZ - 4, map.maxZ + 4);
+        t.x = clamp(t.x, map.minX, map.maxX);
+        t.z = clamp(t.z, map.minZ, map.maxZ);
       }
       t.y = clamp(t.y, 0, 4);
     }
@@ -415,8 +423,8 @@
 
   // ------------------------------------------------------------ ponto da cena
   function setPoint(x, z, state, opts = {}) {
-    const s = state >= 0 ? map.states[state] : { nome: 'Mar', uf: 'OCEANO' };
     point = { kind: 'map', x, z, state, lon: map.lonOf(x), lat: map.latOf(z) };
+    const s = map.region(state) || { nome: B.oceanName(point.lat, point.lon), code: 'MAR' };
     markerPos.set(x, map.groundAt(x, z), z);
     sceneU.uMarker.value.x = x;
     sceneU.uMarker.value.y = z;
@@ -425,7 +433,7 @@
     if (phase !== 'running' && phase !== 'countdown') markerVis.set(1);
     ui.pointInfo.classList.add('is-set');
     ui.pointInfo.innerHTML =
-      `<span class="point-name">${s.nome} <span class="mono" style="color:var(--paper-3)">${s.uf}</span></span>` +
+      `<span class="point-name">${esc(s.nome)} <span class="mono" style="color:var(--paper-3)">${esc(s.code)}</span></span>` +
       `<span class="point-coords mono">${U.fmtLat(point.lat)} · ${U.fmtLon(point.lon)}</span>`;
     ui.pointInfo.closest('.step').classList.add('is-done');
     ui.toast.hidden = true;
@@ -497,11 +505,19 @@
     sceneU.uLines.value = settings.lines ? 1 : 0;
     B.tune.wind.copy(windV);
     B.tune.smoke = settings.smoke;
+    if (map && map.water) map.water.rain = B.WEATHER[settings.weather].rain || 0;
     if (map && map.sea) map.sea.setSea(Math.max(settings.sea, settings.weather === 'tempestade' ? 0.75 : 0));
     const W = B.WEATHER[settings.weather];
     audio.ambience(W.rain, settings.wind * 0.8 + (W.bolts ? 0.3 : 0), 0.15 + settings.sea * 0.7);
   }
   const tmpWind = new THREE.Vector2(0.25, 0.1);
+  /** liga a simulação da água no tamanho escolhido */
+  function applyWater() {
+    if (!map || !map.water) return;
+    map.water.setQuality(settings.water ? (isMobile ? 320 : settings.water > 1 ? 1024 : strongGPU ? 768 : 512) : 0);
+    if (planet) planet.water.setQuality(settings.water ? (isMobile ? 188 : 320) : 0);
+  }
+  const wcam = { d: 0, px: 0 };
 
   // ------------------------------------------------------------ tomadas
   function clearLens() {
@@ -652,7 +668,7 @@
     camera.updateMatrixWorld();
     const fx = def.build({
       root, origin, base: terr().baseAt(origin.x, origin.z), q: Q.particles * settings.parts, reduced: settings.reduced, r: U.rng(seed),
-      tex, stage, camera, audio, bus,
+      tex, stage, camera, audio, bus, water: terr().water.on ? terr().water : null, isSea: (x, z) => terr().isSea(x, z), level: view === 'globe' ? planet.R : 0,
     });
     const missile = settings.missile
       ? B.buildMissile({ root, origin, H: map.H, q: Q.particles * settings.parts, reduced: settings.reduced, r: U.rng(seed ^ 0x51ed), tex, stage, camera, audio, bus })
@@ -737,9 +753,11 @@
     for (const h of take.hits) {
       if (h.done || t < h.t) continue;
       h.done = true;
-      if (!settings.crater) continue;
       const x = o.x + (h.dx || 0);
       const z = o.z + (h.dz || 0);
+      const kk = h.k ?? 0.5;
+      if (ground.water && !(h.noSplash && !h.pull) && !h.raise && !(h.noSplash && take.fx.wet)) ground.water.hit(x, z, kk, h.R || (1.1 + 2.1 * kk) * 1.25, !!h.pull, h.spread);
+      if (!settings.crater) continue;
       const opts = { R: h.R, D: h.D, raise: h.raise, dur: h.dur, spread: h.spread, noSplash: h.noSplash, cold: h.cold, lift: h.lift };
       if (h.pull) {
         const by = h.pull.abs ? o.y : ground.groundAt(x, z);
@@ -791,8 +809,11 @@
       sceneU.uMarker.value.w = clamp01(1 + t / COUNT);
     } else if (!take.detonated) {
       take.detonated = true;
+      const pl = take.def.pull, tw = terr().water;
+      const ck = take.def.craterK || 0;
+      if (tw && pl) tw.hit(take.origin.x, take.origin.z, Math.min(1.4, ck || 1), 4.2, true, pl.spread + 1);
+      else if (tw && ck > 0.02 && !take.fx.wet) tw.hit(take.origin.x, take.origin.z, ck, Math.min(16, (1.1 + 2.1 * ck) * 1.25));
       if (settings.crater && (take.def.craterK || 0) > 0.02) {
-        const pl = take.def.pull;
         const opts = pl ? { pull: new THREE.Vector3(take.origin.x, take.origin.y + pl.y, take.origin.z), spread: pl.spread } : {};
         take.depth = terr().blast(take.origin.x, take.origin.z, take.def.craterK, 0, U.rng(take.seed ^ 0x9e3779b9), opts);
         saveCraters();
@@ -1001,14 +1022,12 @@
   // ------------------------------------------------------------ ponteiro: toque/clique marca ponto; mouse mostra o estado
   const ray = new THREE.Raycaster();
   const ndc = new THREE.Vector2();
-  const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   const hit = new THREE.Vector3();
   function groundAt(cx, cy) {
     const rect = canvas.getBoundingClientRect();
     ndc.set(((cx - rect.left) / rect.width) * 2 - 1, -((cy - rect.top) / rect.height) * 2 + 1);
     ray.setFromCamera(ndc, camera);
-    plane.constant = -map.H;
-    return ray.ray.intersectPlane(plane, hit);
+    return map.raycast(ray.ray, hit);
   }
 
   let down = null;
@@ -1036,14 +1055,15 @@
     if (!groundAt(e.clientX, e.clientY)) return;
     const s = map.pick(hit.x, hit.z);
     if (s < 0 && !nearMap(hit.x, hit.z)) {
-      toast('Muito longe: escolha um ponto no Brasil ou no mar perto dele');
+      toast('Fora do mapa: escolha um ponto em terra ou no mar');
       audio.uiBlip('error');
       return;
     }
+    map.water.poke(hit.x, hit.z);
     setPoint(hit.x, hit.z, s);
   });
 
-  const nearMap = (x, z) => x > map.minX - 8 * map.S && x < map.maxX + 8 * map.S && z > map.minZ - 8 * map.S && z < map.maxZ + 8 * map.S;
+  const nearMap = (x, z) => x > map.minX && x < map.maxX && z > map.minZ && z < map.maxZ;
 
   let hover = null;
   canvas.addEventListener('pointermove', (e) => {
@@ -1057,6 +1077,7 @@
     if (planet) planet.setHover(-9);
   });
   let lastHoverState = -2;
+  const lastStir = new THREE.Vector3(1e6, 0, 0);
   function updateHover() {
     if (!hover || !map || !entered) return;
     const h = hover;
@@ -1076,12 +1097,22 @@
       return;
     }
     let s = -1;
-    if (groundAt(h.x, h.y)) s = map.pick(hit.x, hit.z);
+    if (groundAt(h.x, h.y)) {
+      s = map.pick(hit.x, hit.z);
+      const dx = hit.x - lastStir.x, dz = hit.z - lastStir.z, l = Math.hypot(dx, dz);
+      if (l > 0.12) {
+        if (l < 6) {
+          const v = Math.min(1.3, l * 1.6) / l;
+          for (let i = Math.min(8, Math.ceil(l / 0.5)); i > 0; i--) { const u = i / Math.min(8, Math.ceil(l / 0.5)); map.water.stir(lastStir.x + dx * u, lastStir.z + dz * u, dx * v, dz * v); }
+        }
+        lastStir.copy(hit);
+      }
+    }
     map.setHover(s);
     if (s < 0) {
       ui.tooltip.hidden = true;
     } else {
-      if (s !== lastHoverState) ui.tooltip.innerHTML = `<b>${map.states[s].uf}</b>${map.states[s].nome}`;
+      if (s !== lastHoverState) { const r = map.region(s); ui.tooltip.innerHTML = `<b>${esc(r.code)}</b>${esc(r.nome)}`; }
       ui.tooltip.hidden = false;
       ui.tooltip.style.transform = `translate3d(${h.x + 16}px, ${h.y + 16}px, 0)`;
     }
@@ -1234,7 +1265,11 @@
   function setView(v, quiet) {
     if (!planet) return;
     if (v === view) {
-      if (v === 'globe' && !take) { orbit.active = false; planetOverview(); }
+      if (take) return;
+      orbit.active = false;
+      if (v === 'globe') planetOverview();
+      else if (controls.target.distanceTo(camera.position) < worldFit() * 0.8) mapWorld(1.3);   // clique de novo: mundo inteiro
+      else mapHome(1.3);
       return;
     }
     if (phase === 'countdown' || phase === 'running') { toast('Espere a tomada terminar para trocar a vista'); return; }
@@ -1278,11 +1313,11 @@
       controls.minDistance = 5;
       controls.maxPolarAngle = 1.5;
       controls.zoomToCursor = !coarse;
-      controls.maxDistance = Math.max(95, fitRadius() * 1.2);
+      controls.maxDistance = maxDist();
       orbit.active = false;
       controls.target.set(0, 0, 1.5);
       camera.position.setFromSpherical(new THREE.Spherical(fitRadius(), 0.3, 0)).add(controls.target);
-      flyTo(new THREE.Vector3(0, 0, 1.5), fitRadius(), 0.74, 0, 1.2);
+      mapHome(1.2);
     }
     syncUI();
   }
@@ -1328,7 +1363,7 @@
       setView('globe');
     } else {
       fly.active = false;
-      flyTo(new THREE.Vector3(0, 0, 1.5), fitRadius(), 0.74, 0, 1.2);
+      mapHome(1.2);
     }
     syncUI();
     audio.uiBlip('point');
@@ -1353,6 +1388,7 @@
       if (['preset', 'rt', 'vol', 'fps', 'scale'].includes(key)) applyGfx();
       else if (key === 'out' || key === 'fov') { autoLines = 0; resize(); applyGfx(); }
       else if (key === 'hour' || key === 'weather') { applyTime(true); applyScene(); }
+      else if (key === 'water') applyWater();
       else if (['sea', 'wind', 'windDir', 'smoke', 'lines'].includes(key)) applyScene();
       else if (key === 'crater') { if (!settings.crater) clearCrater(); }
       else applyQuality();
@@ -1394,6 +1430,7 @@
       { k: 'hour', t: 'range', l: 'Hora', a: 0, b: 23.98, s: 0.05, f: hhmm },
       { k: 'clock', t: 'switch', l: 'Passar o tempo', h: 'Um dia inteiro em 4 minutos' },
       { k: 'weather', t: 'chips', l: 'Clima', o: Object.keys(B.WEATHER).map((k) => [k, B.WEATHER[k].nome]) },
+      { k: 'water', t: 'seg', l: 'Física da água', h: 'A água bate na costa, entra nas crateras e reage às explosões', o: [[0, 'Desligada'], [1, 'Ligada'], [2, 'Alta']] },
       { k: 'sea', t: 'range', l: 'Agitação do mar', a: 0, b: 1, s: 0.05, f: (v) => (v < 0.15 ? 'espelho' : v < 0.45 ? 'calmo' : v < 0.75 ? 'agitado' : 'revolto') },
       { k: 'wind', t: 'range', l: 'Vento', a: 0, b: 1, s: 0.05, f: pct },
       { k: 'windDir', t: 'range', l: 'Direção do vento', a: 0, b: 360, s: 5, f: (v) => Math.round(v) + '°' },
@@ -1689,7 +1726,13 @@
     lumWas = lumNow;
     if (!take) lumNow = 0;
     const frozen = take && take.paused;
-    gfx.render({ view, dt: frozen ? 0 : dt, dtRaw, react, turning: view === 'globe' && planet && planet.settled < 1, ocean: map.sea });
+    wcam.d = camera.position.distanceTo(controls.target);
+    wcam.px = gfx.ih / (2 * Math.tan((camera.fov * Math.PI) / 360));
+    gfx.render({
+      view, dt: frozen ? 0 : dt, dtRaw, react, turning: view === 'globe' && planet && planet.settled < 1, ocean: map.sea,
+      water: view === 'globe' ? (planet.waterReady() ? planet.water : null) : map.water, wdt: frozen ? 0 : dt * (take && take.t >= 0 ? settings.speed : 1),
+      wx: view === 'globe' ? 0 : controls.target.x, wz: view === 'globe' ? 0 : controls.target.z, wcam,
+    });
   }
 
   // ------------------------------------------------------------ abertura
@@ -1707,7 +1750,7 @@
     ui.intro.classList.add('is-leaving');
     setTimeout(() => { ui.intro.hidden = true; }, 520);
     orbit.active = false;
-    flyTo(new THREE.Vector3(0, 0, 1.5), fitRadius(), 0.74, 0, 1.6);
+    mapHome(1.6);
     setTimeout(() => {
       if (!point) toast(`${coarse ? 'Toque' : 'Clique'} no mapa para marcar o ponto da cena`, 3600);
     }, 900);
@@ -1773,22 +1816,23 @@
         ]);
       }
     } catch (e) { /* segue com fontes do sistema */ }
-    loadingText.textContent = 'Montando o mapa do Brasil…';
+    loadingText.textContent = 'Montando o mapa do mundo…';
     await nextFrame();
     tex = B.makeTextures();
     sceneU = B.makeSceneUniforms();
     gfx.init(sceneU);
     applyTime();
     scene.add(B.makeSky(sceneU));
-    map = new B.BrazilMap(window.BRASIL_GEO, sceneU, { labelRes: isMobile ? 1024 : 2048, starCount: isMobile ? 800 : 1400, cell: isMobile ? 0.42 : 0.27, debris: isMobile ? 2200 : 9000, gfx });
+    const index = new B.WorldIndex(window.MUNDO_GEO, window.BRASIL_GEO, 4096);
+    map = new B.WorldMap(index, window.BRASIL_GEO, sceneU, { labelRes: isMobile ? 1024 : 2048, starCount: isMobile ? 800 : 1400, cell: isMobile ? 0.42 : 0.27, near: isMobile ? 42 : strongGPU ? 84 : 60, debris: isMobile ? 2200 : 9000, gfx });
     gfx.light.addWorld('map', map.heightU);
     gfx.onScale = (ih) => { map.starU.uPR.value = ih / Math.max(1, window.innerHeight); };
     map.beam.mesh.layers.set(1);
     scene.add(map.group);
-    if (window.MUNDO_GEO && B.VoxelPlanet) {
+    if (B.VoxelPlanet) {
       loadingText.textContent = 'Montando o planeta em blocos…';
       await nextFrame();
-      planet = new B.VoxelPlanet(window.MUNDO_GEO, window.BRASIL_GEO, sceneU, isMobile ? { R: 60, n: 136, maskW: 2048, debris: 2200, gfx, sea: map.sea } : { R: 70, n: 256, maskW: 4096, debris: 9000, gfx, sea: map.sea });
+      planet = new B.VoxelPlanet(index, sceneU, isMobile ? { R: 60, n: 136, debris: 2200, gfx, sea: map.sea } : { R: 70, n: 256, debris: 9000, gfx, sea: map.sea });
       gfx.light.addWorld('globe', planet.pu);
       scene.add(planet.root);
     } else {
@@ -1805,6 +1849,7 @@
     selectFx(settings.fx, false);
     clearPoint();
     applyGfx();
+    applyWater();
     applyScene();
     loadingText.textContent = 'Aquecendo os efeitos…';
     await nextFrame();
@@ -1840,7 +1885,7 @@
     get phase() { return phase; },
     get take() { return take; },
     get quality() { return { gpu: gpuName, fps: perf.fps, ms: gfx.ms, scale: gfx.scale, inside: [gfx.iw, gfx.ih], out: [gfx.ow, gfx.oh], rt: settings.rt }; },
-    gfx, settings, set(k, v) { settings[k] = v; if (k === 'out') resize(); applyGfx(); applyTime(); applyScene(); studio.sync(); }, photo: () => photo4K(),
+    gfx, settings, set(k, v) { settings[k] = v; if (k === 'out') resize(); applyGfx(); applyTime(); applyWater(); applyScene(); studio.sync(); }, photo: () => photo4K(),
     get map() { return map; },
     renderer, scene, camera, controls, FU, sceneU: () => sceneU,
     /** avança n quadros manualmente (depuração com a aba oculta) */
@@ -1863,7 +1908,7 @@
       const x = map.px(lon);
       const z = map.pz(lat);
       const s = map.pick(x, z);
-      if (s >= 0) setPoint(x, z, s);
+      setPoint(x, z, s);
       return s;
     },
     fx: (id) => selectFx(id, false),

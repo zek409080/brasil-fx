@@ -13,8 +13,7 @@
 
   // ------------------------------------------------------------ mapa: grade regular
   B.RT_MAP_GLSL = /* glsl */ `
-    uniform sampler2D uHeight;    // altura de cada coluna (mar = 0)
-    uniform sampler2D uHCoarse;   // maior altura em cada 8 x 8 colunas
+    uniform sampler2D uHeight;    // altura de cada coluna (mar = 0); nível 3 = maior altura em cada 8 x 8
     uniform sampler2D uAlbTex;    // cor (raiz quadrada) e queimado
     uniform vec4 uMaskRect;
     uniform float uCell;
@@ -42,7 +41,7 @@
         ivec2 cc = ivec2(floor(p * 0.125));
         vec2 tc = ((vec2(cc) + sg) * 8.0 - o) * inv;
         float te = min(tc.x, tc.y);
-        if (min(y0, ro.y + rd.y * min(te, tm)) > texelFetch(uHCoarse, cc, 0).r) { xSide = tc.x < tc.y; t = te + 1e-3; continue; }
+        if (min(y0, ro.y + rd.y * min(te, tm)) > texelFetch(uHeight, cc, 3).r) { xSide = tc.x < tc.y; t = te + 1e-3; continue; }
         ivec2 c = ivec2(floor(p));
         float h = texelFetch(uHeight, c, 0).r;
         if (y0 < h) { tHit = t; n = xSide ? vec3(-sign(d.x), 0.0, 0.0) : vec3(0.0, 0.0, -sign(d.y)); cell = c; return true; }
@@ -215,7 +214,7 @@
     }
   `;
 
-  const GI_FRAG = (planet) => B.SCENE_GLSL + B.FIELD_GLSL + (planet ? B.RT_PLANET_GLSL : B.RT_MAP_GLSL) + B.RT_COMMON_GLSL + RECON + /* glsl */ `
+  const GI_FRAG = (planet) => B.SCENE_GLSL + B.SIM_GLSL + B.FIELD_GLSL + (planet ? B.RT_PLANET_GLSL : B.RT_MAP_GLSL) + B.RT_COMMON_GLSL + RECON + /* glsl */ `
     layout(location = 1) out highp vec4 oGeo;
     uniform mat4 uViewProj;
     varying vec2 vUv;
@@ -261,13 +260,20 @@
       bool water = false;
     #ifdef PLANET
       float hh = hDir(uInvRot * up);
-      water = hh < -50.0 && length(P) < uR + 0.25;
+      float sk;
+      vec4 sm = simAt(up.xz * uR, hh > -50.0, sk);
+      if (P.y < 0.0) sk = 0.0;
+      water = hh < -50.0 && length(P) < uR + 0.25 + max(sm.r * sk, 0.0);
+      if (hh > -50.0 && sk > 0.0 && sm.g > 0.03 && abs(length(P) - uR - sm.r) < 0.15 + 0.1 * sm.a) N = up;
       if (dot(N, up) > 0.82) N = up;
     #else
       ivec2 cl = ivec2(floor((P.xz - uMaskRect.xy) / uCell));
       bool inside = cl.x >= 0 && cl.y >= 0 && cl.x < int(uGridN.x) && cl.y < int(uGridN.y);
       float hh = inside ? texelFetch(uHeight, cl, 0).r : 0.0;
-      water = P.y < 0.45 && hh == 0.0;
+      float sk;
+      vec4 sm = simAt(P.xz, hh != 0.0, sk);
+      water = hh == 0.0 && P.y < 0.45 + max(sm.r * sk, 0.0);
+      if (hh != 0.0 && sk > 0.0 && sm.g > 0.03 && abs(P.y - sm.r) < 0.12 + 0.1 * abs(sm.a)) { hh = -1e3; if (dot(N, up) > 0.6) N = up; }
       vec3 a = abs(N);
       vec3 ax = a.x > a.y && a.x > a.z ? vec3(sign(N.x), 0.0, 0.0) : a.y > a.z ? vec3(0.0, sign(N.y), 0.0) : vec3(0.0, 0.0, sign(N.z));
       if (dot(ax, N) > 0.86 && P.y < hh + 0.03) N = ax;
@@ -275,6 +281,11 @@
       if (water) N = up;
       seedRng(gl_FragCoord.xy);
       vec3 o = P + N * (0.012 + dist * 0.0004);
+    #ifndef PLANET
+      if (water) o.y = max(o.y, 0.015);
+    #else
+      if (water) o = up * max(length(o), uR + 0.015);
+    #endif
       vec3 T, Bt;
       basis(N, T, Bt);
       float day = uSpace > 0.5 ? smoothstep(-0.12, 0.35, dot(up, uKeyDir)) : 1.0;
@@ -475,20 +486,4 @@
     }
   }
   B.Lighting = Lighting;
-
-  /** maior altura de cada 8 x 8 colunas, para os raios pularem o vazio */
-  B.coarseHeights = function (hd, nx, nz, out) {
-    const w = Math.ceil(nx / 8), h = Math.ceil(nz / 8);
-    const d = out || new Float32Array(w * h);
-    d.fill(-1e3);
-    for (let j = 0; j < nz; j++) {
-      const r = (j >> 3) * w;
-      for (let i = 0; i < nx; i++) {
-        const v = hd[j * nx + i];
-        const k = r + (i >> 3);
-        if (v > d[k]) d[k] = v;
-      }
-    }
-    return { d, w, h };
-  };
 })();

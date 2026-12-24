@@ -96,7 +96,7 @@
     }
   `;
 
-  const LAND_FRAG = () => B.SCENE_GLSL + B.RT_PLANET_GLSL + B.RT_COMMON_GLSL + B.GI_READ_GLSL + PLANET_GLSL + /* glsl */ `
+  const LAND_FRAG = () => B.SCENE_GLSL + B.SIM_GLSL + B.RT_PLANET_GLSL + B.RT_COMMON_GLSL + B.GI_READ_GLSL + PLANET_GLSL + /* glsl */ `
     uniform float uHover;
     uniform float uSel;
     uniform vec3 uHoverCol;
@@ -155,6 +155,22 @@
       float ash = N3(loc * 0.7).r;
       base = mix(base, mix(vec3(0.010, 0.009, 0.008), vec3(0.06, 0.054, 0.05), smoothstep(0.55, 0.85, ash)), clamp(vScorch * 1.5 - (1.0 - ash) * 0.3, 0.0, 0.95));
 
+      // molhado e quedas d'água
+      if (uSimW.w > 0.5 && up.y > 0.8) {
+        float sk;
+        vec2 sxz = up.xz * uR;
+        if (top > 0.5) base *= 1.0 - 0.5 * smoothstep(0.0, 0.012, simAt(sxz, true, sk).g) * step(0.001, uSimW.w);
+        else {
+          vec2 ho = normalize(n.xz + 1e-5);
+          float fall = smoothstep(0.02, 0.10, simAt(sxz - ho * 0.16, true, sk).g) * sk;
+          if (fall > 0.01) {
+            float r0 = length(vWorld) - uR, u = dot(vWorld.xz, vec2(-ho.y, ho.x));
+            float f1 = N3(vec3(u * 0.55, r0 * 0.10 + uTime * 0.30, 0.3)).r, f2 = N3(vec3(u * 2.1, r0 * 0.28 + uTime * 0.85, 0.7)).g;
+            base = mix(base * (1.0 - 0.45 * fall), vec3(0.60, 0.68, 0.70) * (0.7 + 0.6 * f2), smoothstep(0.86 - 0.62 * fall, 1.05 - 0.45 * fall, f1 * 0.6 + f2 * 0.55 + 0.12));
+          }
+        }
+      }
+
       float gate = topGate(vWorld);
       float cl = cloudCover(normalize(uInvRot * (up + uKeyDir * 0.03)));
       float ndl = max(dot(nn, uKeyDir), 0.0);
@@ -203,12 +219,77 @@
     }
   `;
 
-  const OCEAN_PRE = () => B.RT_PLANET_GLSL + /* glsl */ `
+  // remendo em volta do topo: segue o nível da água simulada
+  const PATCH_VERT = () => B.SIM_GLSL + B.OCEAN_V + /* glsl */ `
+    invariant gl_Position;
+    uniform float uR;
+    uniform mat3 uInvRot;
+    varying vec3 vWorld;
     varying vec3 vLocal;
-    void main() { if (hDir(normalize(vLocal)) > -50.0) discard; gl_FragColor = vec4(1.0); }
+    varying vec3 vNormal;
+    void main() {
+      vec2 xz = position.xz;
+      vec3 up = vec3(xz.x, sqrt(max(uR * uR - dot(xz, xz), 1.0)), xz.y) / uR;
+      float sk;
+    #ifdef FLOOD
+      vec4 sm = simAt(xz, true, sk);
+    #else
+      vec4 sm = simAt(xz, false, sk);
+    #endif
+      float lv = sm.r * sk + seaDisp(xz, distance(up * uR, cameraPosition)).y * 0.7 * sk * clamp(sm.g * 0.7, 0.0, 1.0);
+      vWorld = up * (uR + lv);
+      vLocal = uInvRot * up * uR;
+      vNormal = up;
+      gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
+    }
+  `;
+  // quem desenha o quê: esfera (longe), remendo (mar perto) ou enchente (água sobre a terra)
+  const WHERE = /* glsl */ `
+    bool inPatch(vec3 up) {
+      if (uSimW.w < 0.5 || up.y < 0.5) return false;
+      vec2 uv = (up.xz * uR - uSimW.xy) * uSimW.z;
+      vec2 e = min(uv, 1.0 - uv);
+      return min(e.x, e.y) > 0.012;
+    }
+    bool waterHere(vec3 up, vec3 d, out bool land, out vec4 sm, out float sk) {
+      land = hDir(d) > -50.0;
+      sk = 0.0; sm = vec4(0.0, 1.0, 0.0, 0.0);
+    #ifdef PATCH
+      if (!inPatch(up)) return false;
+      sm = simAt(up.xz * uR, land, sk);
+      #ifdef FLOOD
+        return land && sk > 0.0 && sm.g > 0.022;
+      #else
+        return !land;
+      #endif
+    #else
+      return !land && !inPatch(up);
+    #endif
+    }
+  `;
+  const OCEAN_PRE = () => B.SIM_GLSL + B.RT_PLANET_GLSL + WHERE + /* glsl */ `
+    varying vec3 vLocal;
+    varying vec3 vNormal;
+    void main() { bool l; vec4 s; float k; if (!waterHere(normalize(vNormal), normalize(vLocal), l, s, k)) discard; gl_FragColor = vec4(1.0); }
+  `;
+  const BED_FRAG = () => B.RT_PLANET_GLSL + /* glsl */ `
+    uniform vec4 uW;
+    vec3 dirAt(vec2 p) { return uInvRot * normalize(vec3(p.x, sqrt(max(uR * uR - dot(p, p), 1.0)), p.y)); }
+    void main() {
+      vec2 xz = uW.xy + gl_FragCoord.xy * uW.z;
+      float h = hDir(dirAt(xz));
+      if (h > -50.0) { gl_FragColor = vec4(h, 1.0, 0.0, 1.0); return; }
+      float s = 0.0;
+      for (int i = 0; i < 10; i++) {
+        float a = float(i) * 0.6283;
+        vec2 q = vec2(cos(a), sin(a));
+        s += step(-50.0, hDir(dirAt(xz + q * 1.1))) + step(-50.0, hDir(dirAt(xz + q * 2.6))) * 0.6;
+      }
+      gl_FragColor = vec4(-mix(2.4, 0.55, smoothstep(0.0, 0.75, s / 9.0)), 0.0, 0.0, 1.0);
+    }
   `;
   // mar: as mesmas ondas da FFT perto da câmera, reflexo traçado e profundidade junto à costa
-  const OCEAN_FRAG = () => B.SCENE_GLSL + B.RT_PLANET_GLSL + B.RT_COMMON_GLSL + B.GI_READ_GLSL + PLANET_GLSL + B.OCEAN_F + /* glsl */ `
+  const OCEAN_FRAG = () => B.SCENE_GLSL + B.RT_PLANET_GLSL + B.RT_COMMON_GLSL + B.GI_READ_GLSL + PLANET_GLSL + B.OCEAN_F + B.SIM_GLSL + WHERE + /* glsl */ `
     uniform sampler2D uRefl;
     varying vec3 vWorld;
     varying vec3 vLocal;
@@ -219,7 +300,10 @@
       float fd = distance(cameraPosition, vWorld);
       vec3 V = (cameraPosition - vWorld) / fd;
       vec3 d = normalize(vLocal);
-      if (hDir(d) > -50.0) discard;
+      bool onLand; vec4 sm; float sk;
+      if (!waterHere(up, d, onLand, sm, sk)) discard;
+      vec2 sxz = up.xz * uR;
+      vec3 ro = up * (max(length(vWorld), uR) + 0.03);
       float day = smoothstep(-0.12, 0.35, dot(up, uKeyDir));
       float gate = topGate(vWorld);
       // raso: quanto há de terra em volta
@@ -233,15 +317,20 @@
         shelf += step(-50.0, hDir(d + dd * 0.012)) + step(-50.0, hDir(d + dd * 0.026)) * 0.7 + step(-50.0, hDir(d + dd * 0.045)) * 0.45;
       }
       shelf = clamp(shelf / 7.5, 0.0, 1.0);
-      vec4 sl = seaSlope(vWorld.xz) * gate;
+      float mud = onLand ? 0.72 + 0.25 * smoothstep(0.1, 1.5, sm.a * sk) : 0.0;
+      if (onLand && length(vWorld) < uR + 0.5) mud *= 0.3;
+      mud *= mix(1.0, 0.25, smoothstep(0.5, 2.0, sm.g * sk));
+      vec4 sl = seaSlope(vWorld.xz) * gate * mix(1.0, clamp(sm.g * 0.8, 0.2, 1.0), sk);
+      sl.w += 0.035 * mud * mud;
       vec2 g = sl.xy;
-      for (int i = 0; i < NL; i++) {
+      if (sk > 0.0) g += simGrad(sxz, onLand, 0.2) * sk;
+      if (sk < 1.0) for (int i = 0; i < NL; i++) {
         vec4 w = uWave[i];
         if (w.w > 0.0) {
           vec2 q = vWorld.xz - w.xy;
           float r = max(length(q), 1e-3);
           float x = (r - w.z) / max(uWaveWidth[i], 1e-3);
-          g += q / r * (-2.0 * x) * exp(-x * x) / max(uWaveWidth[i], 0.2) * min(w.w, 2.5) * 0.10 * gate;
+          g += q / r * (-2.0 * x) * exp(-x * x) / max(uWaveWidth[i], 0.2) * min(w.w, 2.5) * 0.10 * gate * (1.0 - sk);
         }
       }
       vec3 q = vLocal * 0.11;
@@ -258,7 +347,7 @@
     #if RT > 0
       vec4 gi = giAt(up, fd);
       sh *= gi.a;
-      if (uNear > 0.02 && day > 0.0) sh *= mix(1.0, shadowRay(vWorld + up * 0.03, uKeyDir, 24.0, SHADOW_STEPS), uNear);
+      if (uNear > 0.02 && day > 0.0) sh *= mix(1.0, shadowRay(ro, uKeyDir, 24.0, SHADOW_STEPS), uNear);
       vec3 fire = max(gi.rgb - uAmbient * (0.10 + 0.9 * day) * uDim, 0.0);
     #else
       vec3 diff; vec3 s0;
@@ -266,9 +355,12 @@
       vec3 fire = diff * 0.2;
     #endif
       float depth = mix(5.0, 0.12, pow(shelf, 0.7));
-      vec3 ext = vec3(1.25, 0.30, 0.20) * 1.5;
+      if (sk > 0.0) depth = onLand ? sm.g : depth * mix(1.0, clamp(sm.g / max(sm.g - sm.r, 0.3), 0.0, 1.5), sk);
+      vec3 ext = mix(vec3(1.25, 0.30, 0.20) * 1.5, vec3(1.9, 2.3, 3.0), mud);
       vec3 sand = mix(vec3(0.32, 0.26, 0.17), vec3(0.09, 0.115, 0.07), smoothstep(0.42, 0.62, N3(vLocal * 0.16).g));
       vec3 scat = mix(vec3(0.0035, 0.019, 0.042), vec3(0.010, 0.060, 0.066), clamp(shelf * 0.8 + uSea * 0.08, 0.0, 1.0)) * (0.8 + 0.5 * N3(vLocal * 0.02).g);
+      if (onLand) { vec4 al4 = texelFetch(uAlbTex, cellDir(d), 0); sand = mix(al4.rgb * al4.rgb * 0.8, vec3(0.05, 0.036, 0.024), 0.35 + 0.6 * al4.a); }
+      scat = mix(scat, vec3(0.052, 0.034, 0.017), mud);
       vec3 inL = sunW * (0.30 + 0.70 * sh) * 1.15 + skyW * 1.2 + fire * 1.2;
       vec3 col = sand * (sunW * sh + skyW + fire) * exp(-ext * depth * 2.0) + scat * inL * (1.0 - exp(-ext.gbb * depth * 1.3));
 
@@ -278,7 +370,7 @@
       vec3 rc = vec3(0.10, 0.24, 0.5) * day * (0.4 + 0.6 * uDim) * (0.25 + 0.75 * pow(1.0 - max(dot(R, up), 0.0), 3.0));
     #if RT > 0
       float t; vec3 hn; ivec2 hc;
-      if (uNear > 0.05 && trace(vWorld + up * 0.03, R, 40.0, REFL_STEPS, t, hn, hc)) rc = mix(rc, shadeHit(vWorld + R * t, hn, hc, 0), uNear);
+      if (uNear > 0.05 && trace(ro, R, 40.0, REFL_STEPS, t, hn, hc)) rc = mix(rc, shadeHit(vWorld + R * t, hn, hc, 0), uNear);
       vec2 suv = gl_FragCoord.xy * uGIK / vec2(textureSize(uGI, 0));
       vec4 vr = texture2D(uRefl, clamp(suv + (n - up).xz * vec2(0.10, 0.16), 0.002, 0.998));
       rc = rc * (1.0 - vr.a) + vr.rgb;
@@ -301,8 +393,12 @@
       }
       float tex = N3(vWorld * 0.42).r * 0.55 + N3(vWorld * 1.35).b * 0.45;
       float foam = smoothstep(0.30, 0.72, sl.z * 1.25 + tex - 0.62) * smoothstep(0.02, 0.25, sl.z);
-      foam = clamp(foam + smoothstep(0.55, 0.95, shelf + 0.05 * sin(uTime * 0.55 + tex * 14.0)) * smoothstep(0.45, 0.65, tex) * 0.7 * uNear, 0.0, 1.0);
-      col = mix(col, vec3(0.70, 0.76, 0.78) * (skyW + sunW * sh + fire), foam * 0.85);
+      float sf = pow(sm.b, 1.25) * sk;
+      float lace = N3(vWorld * 0.27).r * 0.5 + N3(vWorld * 0.60 + uTime * 0.02).b * 0.38 + tex * 0.12;
+      sf = smoothstep(1.02 - sf * 0.84, 1.34 - sf * 0.74, lace + 0.24 * sf) * (0.35 + 0.6 * sf);
+      float surf = onLand ? 0.0 : smoothstep(0.62, 1.0, shelf + 0.05 * sin(uTime * 0.55 + tex * 14.0)) * smoothstep(0.50, 0.68, tex) * mix(0.7, 0.4, sk) * uNear;
+      foam = clamp(foam * (onLand ? 0.0 : 1.0) + surf + sf, 0.0, 1.0);
+      col = mix(col, vec3(0.70, 0.76, 0.78) * (skyW + uKeyCol * uDim * day * (0.18 + 0.82 * max(dot(n, uKeyDir), 0.0)) * sh + fire) * (0.55 + 0.62 * lace) * mix(vec3(1.0), vec3(0.80, 0.68, 0.52), mud * 0.7), foam * 0.85);
       col += groundFx(vWorld.xz) * (0.05 + 0.35 * F + 0.18 * shelf + 0.3 * foam) * gate;
       col += markerFx(vWorld.xz) * gate;
       col = haze(col, up, V, day);
@@ -398,17 +494,8 @@
     return s / n;
   }
 
-  function oceanName(lat, lon) {
-    if (lat > 66) return 'Oceano Ártico';
-    if (lat < -58) return 'Oceano Antártico';
-    if (lon > 20 && lon < 147 && lat < 30 && !(lon > 100 && lat > 0)) return 'Oceano Índico';
-    if (lon >= -70 && lon <= 20) return 'Oceano Atlântico';
-    if (lon > -100 && lon < -70 && lat > 8) return 'Oceano Atlântico';
-    return 'Oceano Pacífico';
-  }
-
   class VoxelPlanet {
-    constructor(world, brasil, sceneU, opts = {}) {
+    constructor(index, sceneU, opts = {}) {
       this.u = sceneU;
       this.R = opts.R || 70;
       this.N = opts.n || 192;
@@ -430,111 +517,21 @@
       this._col = new THREE.Color();
       this.turn = null;
       this.settled = 1;
-      this._names(world, brasil);
-      this._mask(world, brasil, opts.maskW || 4096);
+      this.index = index;
+      this.stateBase = index.stateBase;
       this._buildLand();
       this._buildOcean();
       this._buildClouds();
       this._buildAtmosphere();
       this._buildDebris(opts.debris || 1600);
-      this.mask = null; // libera a memória da rasterização
       this.root.visible = false;
     }
 
-    // ------------------------------------------------------------ nomes
-    _names(world, brasil) {
-      let dn = null;
-      try { dn = new Intl.DisplayNames(['pt-BR'], { type: 'region' }); } catch (e) { dn = null; }
-      this.regions = [];
-      world.countries.forEach((c) => {
-        let nome = c.name || 'País';
-        if (dn && c.a2) { try { nome = dn.of(c.a2) || nome; } catch (e) { /* mantém o nome em inglês */ } }
-        this.regions.push({ nome, code: c.a2 || '', brasil: c.id === '076' });
-      });
-      this.stateBase = 1000;
-      this.brStates = brasil.states.map((s) => ({ nome: s.nome, code: s.uf, brasil: true }));
-    }
-
-    region(id) {
-      if (id >= this.stateBase) return this.brStates[id - this.stateBase];
-      return this.regions[id] || null;
-    }
-
-    // ------------------------------------------------------------ máscara equiretangular com o id de cada país
-    _mask(world, brasil, W) {
-      const H = W / 2;
-      const c = document.createElement('canvas');
-      c.width = W;
-      c.height = H;
-      const ctx = c.getContext('2d', { willReadFrequently: true });
-      ctx.fillStyle = '#000';
-      ctx.fillRect(0, 0, W, H);
-      const X = (lon) => ((lon + 180) / 360) * W;
-      const Y = (lat) => ((90 - lat) / 180) * H;
-      const unwrap = (flat) => {
-        const pts = [];
-        let prev = null;
-        for (let i = 0; i < flat.length; i += 2) {
-          let lon = flat[i];
-          if (prev !== null) {
-            while (lon - prev > 180) lon -= 360;
-            while (lon - prev < -180) lon += 360;
-          }
-          pts.push(lon, flat[i + 1]);
-          prev = lon;
-        }
-        return pts;
-      };
-      // cor = código do id (1..): r = id & 255, g = id >> 8, b = 255 (pixels de borda misturados perdem o b cheio)
-      const fill = (polys, id) => {
-        const v = id + 1;
-        ctx.fillStyle = `rgb(${v & 255},${v >> 8},255)`;
-        for (const poly of polys) {
-          const rings = poly.map(unwrap);
-          for (const shift of [-360, 0, 360]) {
-            ctx.beginPath();
-            for (const r of rings) {
-              for (let i = 0; i < r.length; i += 2) {
-                const x = X(r[i] + shift);
-                const y = Y(r[i + 1]);
-                if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y);
-              }
-              ctx.closePath();
-            }
-            ctx.fill('evenodd');
-          }
-        }
-      };
-      world.countries.forEach((cty, i) => { if (cty.id !== '076') fill(cty.polys, i); });
-      brasil.states.forEach((s, i) => fill(s.polys, this.stateBase + i));
-      this.mask = { W, H, data: ctx.getImageData(0, 0, W, H).data };
-    }
+    region(id) { return this.index.region(id); }
 
     /** id da região na direção local d (ou -1 = mar) */
     _sample(d) {
-      const M = this.mask;
-      const lat = Math.asin(Math.max(-1, Math.min(1, d.y)));
-      const lon = Math.atan2(d.z, -d.x);
-      let x = Math.floor((((lon / Math.PI) * 180 + 180) / 360) * M.W);
-      x = ((x % M.W) + M.W) % M.W;
-      const y = Math.min(M.H - 1, Math.max(0, Math.floor(((90 - (lat * 180) / Math.PI) / 180) * M.H)));
-      const read = (xx, yy) => {
-        const o = (yy * M.W + (((xx % M.W) + M.W) % M.W)) * 4;
-        const b = M.data[o + 2];
-        if (b < 110) return -1;           // mar (ou borda quase toda de mar)
-        if (b < 250) return -2;           // divisa: cor misturada, procura um pixel inteiro ao lado
-        const id = M.data[o] + M.data[o + 1] * 256 - 1;
-        return this.region(id) ? id : -2;
-      };
-      let id = read(x, y);
-      if (id === -2) {
-        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1], [2, 0], [-2, 0], [0, 2], [0, -2]]) {
-          const r = read(x + dx, Math.min(M.H - 1, Math.max(0, y + dy)));
-          if (r >= 0) { id = r; break; }
-        }
-        if (id < 0) id = -1;
-      }
-      return id;
+      return this.index.at((Math.asin(Math.max(-1, Math.min(1, d.y))) * 180) / Math.PI, (Math.atan2(d.z, -d.x) * 180) / Math.PI);
     }
 
     // ------------------------------------------------------------ esfera-cubo
@@ -645,7 +642,7 @@
       cells.forEach((q, k) => { for (let c = 0; c < 3; c++) ad[q.key * 4 + c] = Math.min(255, Math.sqrt(aCol[k * 4 + c] * 0.93) * 255); });
       this.albTex = new THREE.DataTexture(ad, N, 6 * N, THREE.RGBAFormat);
       this.albTex.magFilter = this.albTex.minFilter = THREE.NearestFilter;
-      this.pu = { uR: { value: R }, uN: { value: N }, uNear: { value: 0 }, uInvRot: { value: new THREE.Matrix3() }, uHeight: { value: this.heightTex }, uAlbTex: { value: this.albTex } };
+      this.pu = { uR: { value: R }, uN: { value: N }, uNear: { value: 0 }, uInvRot: { value: new THREE.Matrix3() }, uHeight: { value: this.heightTex }, uAlbTex: { value: this.albTex }, uSimP: { value: null }, uSimL: { value: null }, uSimW: { value: new THREE.Vector4(0, 0, 1, 0) } };
       this.defs = { RT: 0, SH_STEPS: 7, SH_GROW: 1.7, SHADOW_STEPS: 16, REFL_STEPS: 16 };
       const lo = this.gfx.light.out;
       this.landU = Object.assign({}, this.u, this.pu, lo, {
@@ -664,6 +661,7 @@
     }
 
     _writeColumns(list) {
+      if (this.water) this.water.bedDirty = true;
       const v = this.vox;
       const m = this._m;
       const R = this.R;
@@ -706,6 +704,37 @@
       pre.layers.set(2);
       this.ocean.add(pre);
       this.group.add(this.ocean);
+      // água simulada em volta do topo
+      const dx = this.simDx = this.N > 150 ? 0.2 : 0.34;
+      const g = B.oceanPatch(dx, 32, 1, 32);
+      const layer = (defs) => {
+        const m = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: this.oceanU, vertexShader: PATCH_VERT(), fragmentShader: OCEAN_FRAG(), defines: { ...this.defs, ...defs } }));
+        const q = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: this.oceanU, vertexShader: PATCH_VERT(), fragmentShader: OCEAN_PRE(), colorWrite: false, defines: { ...defs } }));
+        m.frustumCulled = q.frustumCulled = false;
+        q.layers.set(2);
+        m.add(q);
+        m.visible = false;
+        this.root.add(m);
+        return m;
+      };
+      this.patch = [layer({ PATCH: 1 }), layer({ PATCH: 1, FLOOD: 1 })];
+      this.water = new B.Water(this.gfx.r, this.u, this.pu, this.sea, { frag: BED_FRAG(), uniforms: this.pu }, { dx, R: this.R, spray: B.lowEnd ? 1500 : 6000 });
+      this.root.add(this.water.spray);
+    }
+    /** a água só é simulada com o planeta parado */
+    waterReady() {
+      const ok = this.root.visible && this.settled >= 1 && this.water.on;
+      // girou: a água de antes era de outro lugar
+      const q = this.group.quaternion, w = this._wq || (this._wq = q.clone());
+      if (!w.equals(q)) { w.copy(q); this.water.reset(); }
+      if (!ok) { this.pu.uSimW.value.w = 0; this.water.fresh = true; this.water.spray.visible = false; }
+      for (const m of this.patch) m.visible = ok;
+      return ok;
+    }
+    isSea(x, z) {
+      const R = this.R;
+      this._qi.copy(this.group.quaternion).invert();
+      return this.vox.index[this.cellOf(this._d.set(x, Math.sqrt(Math.max(0, R * R - x * x - z * z)), z).normalize().applyQuaternion(this._qi))] < 0;
     }
 
     _buildClouds() {
@@ -768,7 +797,7 @@
       const id = this.cellRegion[key];
       const lat = (Math.asin(Math.max(-1, Math.min(1, d.y))) * 180) / Math.PI;
       const lon = (Math.atan2(d.z, -d.x) * 180) / Math.PI;
-      if (id < 0) return { id: -1, land: false, nome: oceanName(lat, lon), code: 'MAR', lat, lon };
+      if (id < 0) return { id: -1, land: false, nome: B.oceanName(lat, lon), code: 'MAR', lat, lon };
       const r = this.region(id);
       return { id, land: true, nome: r.nome, code: r.brasil && id < this.stateBase ? 'BR' : r.code, brasil: !!r.brasil, lat, lon };
     }
@@ -836,7 +865,7 @@
       if (q === this.rt) return;
       this.rt = q;
       const d = { RT: q, SHADOW_STEPS: q >= 2 ? 26 : 16, REFL_STEPS: q >= 2 ? 26 : 14 };
-      for (const m of [this.land, this.ocean]) { Object.assign(m.material.defines, d); m.material.needsUpdate = true; }
+      for (const m of [this.land, this.ocean, ...this.patch]) { Object.assign(m.material.defines, d); m.material.needsUpdate = true; }
     }
 
     /** altura original do chão no topo (antes das crateras) */
@@ -960,7 +989,7 @@
         this._writeColumns(changed);
         v.scorchAttr.needsUpdate = true;
       }
-      this.debris.update(t, (px, pz) => this.groundAt(px, pz));
+      this.debris.update(t, (px, pz) => this.groundAt(px, pz), this);
     }
 
     clearDebris() {
@@ -982,6 +1011,7 @@
       v.blasts = [];
       this.history = [];
       v.top.set(v.base);
+      if (this.water) this.water.reset();
       v.scorch.fill(0);
       v.scorchAttr.needsUpdate = true;
       this._writeColumns(null);
